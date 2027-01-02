@@ -37,7 +37,7 @@ def test_the_game_is_picked_not_its_helpers(isolated_config, tmp_path, folder, h
     found, = scan_roms("PC Games", tmp_path).values()
     assert found.path.name == game
     if helpers and helpers != ["game.exe"] and helpers != ["readme.exe"]:
-        assert _pick_best_exe(where, folder).name == game   # "Fix a game that launches the wrong program"
+        assert _pick_best_exe(where, folder).name == game   # Games > Change how it starts
 
 
 def test_helper_words_count_only_as_whole_words():

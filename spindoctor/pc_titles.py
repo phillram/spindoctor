@@ -50,6 +50,24 @@ def _key(path: Path) -> str:
     return str(path.resolve())
 
 
+def propose_titles(system_name: str, config, overrides: Optional[dict] = None) -> list[tuple[Path, str]]:
+    """Return ``(path, proposed_title)`` pairs for the system's ROM folder.
+
+    *overrides* are its settings when they aren't the saved ones.
+
+    Delegates to ``scan_roms`` so the same one-per-folder deduplication,
+    web-URL filtering, and "Launch " shortcut filtering that apply to
+    ``update-db`` also apply here.
+    """
+    from .audit import scan_roms
+
+    roms = scan_roms(system_name, Path(config.roms_dir), overrides)
+    return sorted(
+        [(info.path, info.name) for info in roms.values()],
+        key=lambda x: x[1].lower(),
+    )
+
+
 def review_titles(
     system_name: str,
     proposals: list[tuple[Path, str]],

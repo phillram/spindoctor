@@ -47,7 +47,7 @@ from .config import (
 )
 from .database import game_sort_key, load_database
 from .gui_parts import Fold, LoginTask, Table, day_and_time, menu_button
-from .pc_setup import PcSetup
+from .pc_setup import PcSetup, scan_wheel
 from .rocketlauncher import list_exe_candidates
 from ._findings import read_back
 from ._utils import format_bytes as _format_bytes_util, free_bytes, numbered_path_key, unique_path
@@ -221,8 +221,7 @@ _SYSTEM_FOLLOWERS: tuple[tuple[str, str], ...] = (
     ("_inspect_system_var", "_refresh_inspect_games"),
     ("_fav_system_var", "_refresh_fav_games"),
     ("_games_system_var", "_on_games_system_change"),
-    ("_organize_system_var", ""),
-    ("_ovr_system_var", ""),
+    ("_ovr_system_var", "_follow_sidebar_system"),
     ("_curate_system_var", ""),
     ("_ignore_system_var", "_refresh_ignore_games"),
     ("_lg_system_var", ""),
@@ -235,7 +234,6 @@ _SYSTEM_FOLLOWERS: tuple[tuple[str, str], ...] = (
 # an empty box is safe, fields typed for that game). Where an empty box isn't
 # safe, no game means every game.
 _GAME_PICKERS: tuple[tuple[str, str, str, bool, tuple[str, ...]], ...] = (
-    ("_rename_system_var", "_rename_game_combo", "_rename_game_var", True, ("_rename_to_var",)),
     ("_fav_system_var", "_fav_rom_combo", "_fav_rom_var", True, ()),
     ("_inspect_system_var", "_inspect_rom_combo", "_inspect_rom_var", True, ()),
     ("_ignore_system_var", "_ignore_game_combo", "_ignore_game_var", True, ()),
@@ -250,8 +248,8 @@ _PAGES_WITHOUT_SYSTEM = frozenset({
 _PAGE_SUMMARIES = {
     "Setup": "Tell SpinDoctor where everything is.",
     "Diagnostics": "Check for problems without changing your library. Reports and caches may be saved.",
-    "Systems": "Add, sort and organize the systems on the HyperSpin main menu.",
-    "Games": "Reorder, rename, clone and fix the games in one system.",
+    "Systems": "Add, sort, and organize the systems on the HyperSpin main menu.",
+    "Games": "Order, rename, and fix the games in one system.",
     "Metadata & Media": "Get missing info and artwork.",
     "Maintenance": "Remove extra copies, and free up space.",
     "Custom Wheels": "Favorites, Recently Played, and Most Played.",
@@ -3094,15 +3092,15 @@ class _SpinDoctorGUI:
         )
         return label
 
-    def _reorder_toolbar(self, row, move_up, move_down, move_to, *, save):
+    def _reorder_toolbar(self, row, move_up, move_down, move_to, *, save=None):
         """Fill *row* with the shared reorder controls of a table.
 
-        Left: ``Move up | Move down | Move to # [ ] Go``. Right: ``Save
-        order``, so the commit button is in the same place on every
-        reorderable table. Callers pack their row actions after this.
+        Left: ``Move up | Move down | Move to # [ ] Go``. Right, with *save*:
+        ``Save order``. Callers pack their row actions after this.
         Returns the position entry's StringVar.
         """
-        self.ttk.Button(row, text="Save order", command=save).pack(side="right")
+        if save is not None:
+            self.ttk.Button(row, text="Save order", style="Main.TButton", command=save).pack(side="right")
         self.ttk.Button(row, text="Move up", command=move_up).pack(side="left")
         self.ttk.Button(row, text="Move down", command=move_down).pack(
             side="left", padx=(4, 0),
@@ -6895,6 +6893,7 @@ class _SpinDoctorGUI:
         self._system_scan = (tuple(systems), frozenset(_wheel))
         self._fill_migrate_systems()
         self._apply_system_filter(notify=notify, initialize=True)
+        self._mm_repopulate_tree()      # also lists the systems that aren't on the menu
 
     def _reload_library(self) -> None:
         self._refresh_systems(notify=True)
@@ -6913,10 +6912,7 @@ class _SpinDoctorGUI:
         systems = {getattr(self, system_var).get().strip() for system_var, combo, *_rest in _GAME_PICKERS
                    if getattr(self, combo, None) is not None}
         loaded = getattr(self, "_gwm_loaded_system", "")
-        starts_shown = getattr(self, "_ws_tree", None) is not None
-        pc_system = ""
-        if getattr(self, "_fixexe_game_combo", None) is not None:
-            pc_system = self._fixexe_system_var.get().strip()
+        starts_shown = getattr(self, "_mm_table", None) is not None
 
         def read():
             from . import mainmenu as _mm_mod
@@ -6939,9 +6935,7 @@ class _SpinDoctorGUI:
                 except Exception:  # noqa: BLE001 - no database, or a damaged one
                     continue
                 games[system] = (list(names), [{"name": n, "description": d} for n, d in rows])
-            pc_games = self._scan_fixexe_games(pc_system) if pc_system else None
-            return (cfg, self._scan_systems(cfg), menu, self._ws_read(cfg) if starts_shown else None,
-                    games, pc_games)
+            return cfg, self._scan_systems(cfg), menu, self._ws_read(cfg) if starts_shown else None, games
 
         def show(found) -> None:
             if self._view_reloads != reload:
@@ -6949,7 +6943,7 @@ class _SpinDoctorGUI:
             if self._dropdown_open():
                 self.root.after(200, show, found)
                 return
-            cfg, scan, menu, starts, games, pc_games = found
+            cfg, scan, menu, starts, games = found
             if (getattr(self, "_system_scans", 0) == scans
                     and (tuple(scan[0]), frozenset(scan[1])) != getattr(self, "_system_scan", None)):
                 self._refresh_systems(scan=scan)
@@ -6960,8 +6954,8 @@ class _SpinDoctorGUI:
             if loaded in games and "Games" not in self._lazy_pages:
                 self._show_game_rows(loaded, games[loaded][1])
             self._show_game_names({system: names for system, (names, _rows) in games.items()})
-            if pc_games is not None and self._fixexe_system_var.get().strip() == pc_system:
-                self._show_pc_games(*pc_games)
+            if loaded and "Games" not in self._lazy_pages:
+                self._pc_refresh()
             self._show_new_folders(cfg)
 
         self._run_background(read, show, lambda _exc: None)
@@ -6975,32 +6969,34 @@ class _SpinDoctorGUI:
             return False
 
     def _show_main_menu_rows(self, rows) -> None:
-        if (rows is None or getattr(self, "_mm_tree", None) is None or self._mm_dirty
-                or getattr(self, "_mm_save_running", False) or rows == self._mm_data):
+        """Show the main menu as it is in the file now. With changes that aren't
+        saved, only what was added to it or taken off it since."""
+        if rows is None or getattr(self, "_mm_table", None) is None or getattr(self, "_mm_save_running", False):
             return
-        index = self._mm_selected_index()
-        picked = self._mm_data[index]["system"] if index >= 0 else None
-        self._mm_data, self._mm_loaded = rows, [dict(row) for row in rows]
+        if not self._mm_dirty:
+            if rows == self._mm_data:
+                return
+            self._mm_data, self._mm_loaded = rows, [dict(row) for row in rows]
+        else:
+            now = {row["system"].lower() for row in rows}
+            was = {row["system"].lower() for row in self._mm_loaded}
+            added = [row for row in rows if row["system"].lower() not in was]
+            if now == was:
+                return
+            for name in ("_mm_data", "_mm_loaded"):
+                kept = [row for row in getattr(self, name) if row["system"].lower() in now]
+                have = {row["system"].lower() for row in kept}
+                setattr(self, name, kept + [dict(row) for row in added if row["system"].lower() not in have])
+            self._mm_changed()
+            return
         self._mm_repopulate_tree()
-        self._select_wheel_row("mm", "system", picked)
 
     def _show_game_rows(self, system: str, rows) -> None:
         if self._gwm_dirty or self._gwm_loaded_system != system or rows == self._gwm_data:
             return
-        index = self._gwm_selected_index()
-        picked = self._gwm_data[index]["name"] if index >= 0 else None
+        picked = self._gwm_picked()
         self._gwm_data = rows
-        self._gwm_repopulate_tree()
-        self._gwm_count_label.configure(text=f"{len(rows)} game{'s' if len(rows) != 1 else ''}")
-        self._select_wheel_row("gwm", "name", picked)
-
-    def _select_wheel_row(self, prefix: str, key: str, name) -> None:
-        for i, row in enumerate(getattr(self, f"_{prefix}_data"), start=1):
-            if row[key] == name:
-                tree = getattr(self, f"_{prefix}_tree")
-                tree.selection_set(str(i))
-                tree.see(str(i))
-                return
+        self._gwm_repopulate_tree(picked)
 
     def _show_game_names(self, games: "dict[str, list[str]]") -> None:
         """Fill the game pickers again. A picked game that is gone leaves the box
@@ -7040,7 +7036,9 @@ class _SpinDoctorGUI:
         if "Intro Video" not in self._lazy_pages:
             if self._introvideo_shown_for != (cfg.intro_randomizer_dir, cfg.intro_video_target):
                 self._refresh_introvideo_list()
-            if self._boot_intros_shown_for != (cfg.rocketlauncher_dir, cfg.emulators_dir):
+        if "Systems" not in self._lazy_pages:
+            # None: its fold wasn't opened yet, which reads it.
+            if self._boot_intros_shown_for not in (None, (cfg.rocketlauncher_dir, cfg.emulators_dir)):
                 self._refresh_boot_intros_list()
         if "LEDBlinky" not in self._lazy_pages:
             self._refresh_led_page(cfg=cfg)
@@ -7058,7 +7056,6 @@ class _SpinDoctorGUI:
 
     def _apply_system_filter(self, *, notify: bool = False, initialize: bool = False) -> None:
         systems, _wheel = getattr(self, "_system_scan", ((), frozenset()))
-        looking = getattr(self, "_fixexe_looking", None)
         # Case-insensitive substring match against the system name.
         # When the filter is empty, every system shows — matches the
         # behavior before the filter existed.
@@ -7090,17 +7087,12 @@ class _SpinDoctorGUI:
         # on the first call (tabs build lazily), so we guard with getattr.
         combos_and_vars = [
             ("_current_system_combo",  "_current_system_var",  None),
-            ("_mainmenu_system_combo", "_mainmenu_system_var", None),
-            ("_organize_system_combo", "_organize_system_var", None),
-            ("_ovr_system_combo",      "_ovr_system_var",      None),
             ("_lg_system_combo",       "_lg_system_var",       None),
             ("_tools_wheel_combo",     "_tools_wheel_var",     "Toolkit"),
         ]
         left_out = {
-            # HyperSpin's own menu is no system of its own. Still listed for the
-            # page that can take it off the menu, if it is on it.
-            **dict.fromkeys(("_ovr_system_combo", "_organize_system_combo", "_tools_wheel_combo"), {"main menu"}),
-            "_mainmenu_system_combo": {"main menu"} - _wheel,
+            # HyperSpin's own menu is no system of its own.
+            "_tools_wheel_combo": {"main menu"},
         }
         # Track which combos already have the badge-stripping binding so we
         # don't accumulate duplicate bindings across repeated _refresh_systems()
@@ -7140,18 +7132,6 @@ class _SpinDoctorGUI:
                 combo.bind("<<ComboboxSelected>>", _strip_badge, add=True)
 
         self._push_current_system(only_blank=True)
-
-        # Auto-populate the fixexe game list when the section is first built
-        # with a pre-selected system.  Setting a var via .set() does NOT fire
-        # <<ComboboxSelected>>, so the game list would otherwise stay empty
-        # until the user manually picks a system from the dropdown.
-        # Not when the push above began to read it; one begun earlier may be
-        # reading a folder that Setup has just replaced.
-        fixexe_game_combo = getattr(self, "_fixexe_game_combo", None)
-        if (initialize and fixexe_game_combo is not None and not fixexe_game_combo["values"]
-                and getattr(self, "_fixexe_looking", None) is looking):
-            if getattr(self, "_games_system_var", None) and self._games_system_var.get():
-                self._refresh_fixexe_games()
 
         if notify:
             if systems:
@@ -8170,15 +8150,9 @@ class _SpinDoctorGUI:
         self._run_cli("spindoctor", args)
 
     def _on_games_system_change(self) -> None:
-        """Shared system picker on the Games tab changed.
-
-        Cascades to all four steps: clears the game-wheel table so stale
-        entries from the previous system don't linger, and refreshes both
-        the rename/clone and fix-exe game dropdowns for the new system.
-        """
+        """Another system was picked: its games and its PC box are read when the page is open."""
         self._gwm_on_system_change()
-        self._refresh_rename_games()
-        self._refresh_fixexe_games()
+        self._pc_forget()
         self._gwm_autoload()
 
     def _gwm_autoload(self, _event=None) -> None:
@@ -8205,24 +8179,18 @@ class _SpinDoctorGUI:
             return
         self._gwm_autoload_system = system
         self._gwm_load()
+        self._pc_refresh()
 
-    def _build_games_tab(self, parent):  # noqa: PLR0915
+    def _build_games_tab(self, parent):
         frame = self.ttk.Frame(parent, padding=12)
 
-        # Every section on this page uses the sidebar's System picker.
+        # Every part of this page is about the sidebar's system.
         self._games_system_var = self.tk.StringVar()
-        # Aliases so every existing handler reads the same StringVar without
-        # needing individual changes — one picker drives all four steps.
         self._gwm_system_var = self._games_system_var
         self._rename_system_var = self._games_system_var
         self._fixexe_system_var = self._games_system_var
         self._systems_old_var = self._games_system_var
 
-        self._sidebar_system_row(frame, self._games_system_var).pack(
-            fill="x", pady=(0, 10),
-        )
-
-        # ── Step 1 — Manage the game wheel ───────────────────────────────────
         self._gwm_data: list[dict] = []
         self._gwm_loaded_system: str = ""
         self._gwm_dirty = False
@@ -8231,233 +8199,102 @@ class _SpinDoctorGUI:
         # System the automatic load last tried, so a failing database is
         # reported once rather than on every visit to the page.
         self._gwm_autoload_system: str = ""
+        self._gwm_find_job = None
+        self._pc_job = None
+        self._pc_games = False              # the system starts PC games
+        self._pc_looks = {}
 
-        gwm_lf = self.ttk.LabelFrame(
-            frame, text="Manage the game wheel",
-        )
-        gwm_lf.pack(fill="x", pady=(0, 8))
-
+        self._sidebar_system_row(frame, self._games_system_var).pack(fill="x", pady=(0, 6))
         self._help_text(
-            gwm_lf,
-            text="The list loads when you open this page. Reorder with the buttons or Alt+Up/Down, then Save order. Remove game removes the database entry, not ROMs or media. The optional PCLauncher checkbox also removes its launcher INI.",
-        ).pack(fill="x", padx=6, pady=(4, 2))
+            frame,
+            text="Pick a game in the list: the boxes below are about that game. Ctrl or Shift picks several, to move or remove them together. Save order writes the order when Apply changes is on. Remove from wheel keeps the ROM and its media.",
+        ).pack(fill="x")
 
-        gwm_load_row = self.ttk.Frame(gwm_lf)
-        gwm_load_row.pack(fill="x", padx=6, pady=(0, 4))
-        self._gwm_count_label = self.ttk.Label(
-            gwm_load_row, text="", foreground=_FG_DIM,
-        )
-        self._gwm_count_label.pack(side="left")
-        # Reload from disk, e.g. after another tool edited the database.
-        reload_btn = self.ttk.Button(
-            gwm_load_row, text="↻", width=3, command=self._gwm_load,
-        )
-        reload_btn.pack(side="left", padx=(8, 0))
+        row = self.ttk.Frame(frame)
+        row.pack(fill="x", pady=(0, 4))
+        self.ttk.Label(row, text="Find").pack(side="left")
+        self._gwm_find_var = self.tk.StringVar()
+        find = self.ttk.Entry(row, textvariable=self._gwm_find_var, width=26)
+        find.pack(side="left", padx=(6, 0))
+        find.bind("<Return>", lambda _e: self._gwm_find_first())
+        find.bind("<Escape>", lambda _e: self._gwm_find_var.set(""))
+        self._gwm_find_var.trace_add("write", lambda *_a: self._gwm_find_soon())
+        reload_btn = self.ttk.Button(row, text="↻", width=3, command=self._gwm_load)
+        reload_btn.pack(side="right")
         _attach_tooltip(
-            reload_btn, "Reload the game list from the database, "
-            "discarding unsaved order changes.", self.tk,
-        )
+            reload_btn, "Read the games again. Asks first when the order isn't saved.", self.tk)
+        self._gwm_count_label = self._responsive_label(row, text="")
+        self._gwm_count_label.configure(style="Dim.TLabel")
+        self._gwm_count_label.pack(side="left", fill="x", expand=True, padx=(12, 6))
 
-        gwm_tree_frame = self.ttk.Frame(gwm_lf)
-        gwm_tree_frame.pack(fill="both", expand=True, padx=6, pady=(0, 4))
-        gwm_tree_frame.columnconfigure(0, weight=1)
-        gwm_tree_frame.rowconfigure(0, weight=1)
+        table = self._gwm_table = Table(self, frame, (
+            ("pos", "#", 54), ("desc", "Title", 320, True), ("name", "ROM name", 260, True),
+        ), height=13, selectmode="extended", empty="Pick a system in the sidebar.")
+        table.frame.pack(fill="x", pady=(0, 6))
+        tree = self._gwm_tree = table.tree
+        tree.bind("<Alt-Up>",   lambda e: self._gwm_move_up() or "break")
+        tree.bind("<Alt-Down>", lambda e: self._gwm_move_down() or "break")
+        tree.bind("<<TreeviewSelect>>", lambda e: self._gwm_pick_game(), add=True)
 
-        self._gwm_tree = self.ttk.Treeview(
-            gwm_tree_frame,
-            columns=("pos", "name", "desc"),
-            show="headings",
-            selectmode="browse",
-            height=14,
-        )
-        self._gwm_tree.heading("pos",  text="#",             anchor="center")
-        self._gwm_tree.heading("name", text="ROM Name",      anchor="w")
-        self._gwm_tree.heading("desc", text="Display Title", anchor="w")
-        self._gwm_tree.column("pos",  width=self._px(50),  stretch=False, anchor="center")
-        self._gwm_tree.column("name", width=self._px(280), stretch=True,  anchor="w")
-        self._gwm_tree.column("desc", width=self._px(320), stretch=True,  anchor="w")
-
-        gwm_vsb = self._vertical_scrollbar(gwm_tree_frame, self._gwm_tree)
-        self._gwm_tree.grid(row=0, column=0, sticky="nsew")
-        gwm_vsb.grid(row=0, column=1, sticky="ns")
-        self._gwm_tree.bind("<Alt-Up>",   lambda e: self._gwm_move_up() or "break")
-        self._gwm_tree.bind("<Alt-Down>", lambda e: self._gwm_move_down() or "break")
-        self._gwm_tree.bind("<<TreeviewSelect>>", lambda e: self._gwm_pick_game(), add=True)
-
-        # Same toolbar layout as Systems → Main menu order: row edits,
-        # then row actions on the left; Save order alone on the right.
-        gwm_reorder_row = self.ttk.Frame(gwm_lf)
-        gwm_reorder_row.pack(fill="x", padx=6, pady=(4, 2))
+        row = self.ttk.Frame(frame)
+        row.pack(fill="x", pady=(0, 8))
         self._gwm_goto_var = self._reorder_toolbar(
-            gwm_reorder_row, self._gwm_move_up, self._gwm_move_down,
+            row, self._gwm_move_up, self._gwm_move_down,
             self._gwm_move_to_pos, save=self._gwm_save_order,
         )
-        self.ttk.Button(
-            gwm_reorder_row, text="Remove game", command=self._gwm_remove,
-        ).pack(side="left", padx=(14, 0))
-        self._gwm_remove_pclauncher_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(
-            gwm_reorder_row,
-            text="Also remove PCLauncher INI (PC systems only)",
-            variable=self._gwm_remove_pclauncher_var,
-        ).pack(side="left", padx=(6, 0))
+        menu_button(self, row, "Sort", (
+            ("By title", lambda: self._gwm_sort("description")),
+            ("By ROM name", lambda: self._gwm_sort("name")),
+        )).pack(side="left", padx=(8, 0))
 
-        # Whole-list reorders on their own row.
-        gwm_sort_row = self.ttk.Frame(gwm_lf)
-        gwm_sort_row.pack(fill="x", padx=6, pady=(2, 8))
-        self.ttk.Button(
-            gwm_sort_row, text="Sort A→Z (by title)",
-            command=lambda: self._gwm_sort("description"),
-        ).pack(side="left")
-        self.ttk.Button(
-            gwm_sort_row, text="Sort A→Z (by ROM name)",
-            command=lambda: self._gwm_sort("name"),
-        ).pack(side="left", padx=(4, 0))
-
-        # ── Step 2 — Rename or clone a game ──────────────────────────────────
-        rc_lf = self.ttk.LabelFrame(frame, text="Rename or clone a game")
-        rc_lf.pack(fill="x", pady=(0, 8))
-
+        box = self._gwm_box = self.ttk.LabelFrame(frame, text="No game picked")
+        box.pack(fill="x", pady=(0, 8))
         self._help_text(
-            rc_lf,
-            text="Rename moves the ROM, database entry and media, and carries favorites and play statistics, with an undo manifest. Clone copies them under a new name.",
-        ).pack(fill="x", padx=6, pady=(4, 2))
-
-        rc_row = self.ttk.Frame(rc_lf)
-        rc_row.pack(fill="x", padx=6, pady=2)
-        self.ttk.Label(rc_row, text="Game").pack(side="left")
-        self._rename_game_var = self.tk.StringVar()
-        self._rename_game_combo = self.ttk.Combobox(
-            rc_row, textvariable=self._rename_game_var,
-            state="readonly", width=34,
-        )
-        self._rename_game_combo.pack(side="left", padx=6)
-        self._rename_game_combo.bind("<<ComboboxSelected>>", lambda _e: self._gwm_highlight(
-            lambda name: name == self._rename_game_var.get()))
-        self.ttk.Button(
-            rc_row, text="↻", width=3,
-            command=self._refresh_rename_games,
-        ).pack(side="left")
-        self.ttk.Label(rc_row, text="→ New name").pack(
-            side="left", padx=(10, 0),
-        )
-        self._rename_to_var = self.tk.StringVar()
-        self.ttk.Entry(
-            rc_row, textvariable=self._rename_to_var, width=26,
-        ).pack(side="left", padx=6, fill="x", expand=True)
-
-        rc_btns = self.ttk.Frame(rc_lf)
-        rc_btns.pack(anchor="w", padx=6, pady=(4, 8))
-        self.ttk.Button(
-            rc_btns, text="Rename game",
-            command=lambda: self._run_rename_or_clone("rename"),
-        ).pack(side="left")
-        self.ttk.Button(
-            rc_btns, text="Clone game",
-            command=lambda: self._run_rename_or_clone("clone"),
-        ).pack(side="left", padx=6)
-
-        # ── Step 3 — Add new PC games / refresh ──────────────────────────────
-        pc_lf = self.ttk.LabelFrame(
-            frame, text="Add new PC games",
-        )
-        pc_lf.pack(fill="x", pady=(0, 8))
-
-        self._help_text(
-            pc_lf,
-            text="For PC systems only: scan install folders and add missing games and PCLauncher INIs. No game is removed. For ROM-based systems, use New ROMs on Metadata & Media.",
-        ).pack(fill="x", padx=6, pady=(4, 2))
-
-        self._responsive_label(
-            pc_lf,
-            text="Overwrite replaces the program in all existing PCLauncher INIs, after a backup. Their other settings stay. Leave it off to add missing entries only.",
+            box,
+            text="Rename changes the ROM's file name, the game's entry, and its media, and carries its favorites and play statistics. Clone makes a copy under another ROM name. A rename or clone can be undone with the command that Output names.",
         ).pack(fill="x", padx=6, pady=(4, 0))
-        self._pc_overwrite_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(
-            pc_lf,
-            text="Overwrite existing PCLauncher INIs",
-            variable=self._pc_overwrite_var,
-        ).pack(anchor="w", padx=6, pady=(2, 2))
+        # The picked game, and the names the boxes were filled with.
+        self._rename_game_var = self.tk.StringVar()
+        self._rename_to_var = self.tk.StringVar()
+        self._rename_title_var = self.tk.StringVar()
+        self._gwm_names_for = ("", "")
+        form = self.ttk.Frame(box)
+        form.pack(fill="x", padx=6, pady=(4, 2))
+        form.columnconfigure(1, weight=1)
+        self._rename_boxes = []
+        for at, (label, var) in enumerate((("ROM name", self._rename_to_var), ("Title", self._rename_title_var))):
+            self.ttk.Label(form, text=label).grid(row=at, column=0, sticky="w", padx=(0, 8), pady=2)
+            entry = self.ttk.Entry(form, textvariable=var)
+            entry.grid(row=at, column=1, sticky="ew", pady=2)
+            entry.bind("<Return>", lambda _e: self._run_rename_or_clone("rename"))
+            self._rename_boxes.append(entry)
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", padx=6, pady=(2, 8))
+        self.ttk.Button(row, text="Rename", command=lambda: self._run_rename_or_clone("rename")).pack(side="left")
+        self.ttk.Button(row, text="Clone", command=lambda: self._run_rename_or_clone("clone")).pack(
+            side="left", padx=(6, 0))
+        self.ttk.Button(row, text="Remove from wheel…", command=self._gwm_remove).pack(side="left", padx=(20, 0))
 
-        pc_btns = self.ttk.Frame(pc_lf)
-        pc_btns.pack(anchor="w", padx=6, pady=(4, 8))
-        self.ttk.Button(
-            pc_btns, text="Scan and add new games",
-            command=self._run_pc_rename,
-        ).pack(side="left")
+        box = self._pc_box = self.ttk.LabelFrame(frame, text="PC games")       # packed for a PC system
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", padx=6, pady=(6, 2))
+        self.ttk.Label(row, text="Starts").pack(side="left", anchor="n")
+        self._pc_starts = self._responsive_label(row, text="")
+        self._pc_starts.pack(side="left", fill="x", expand=True, padx=(8, 0))
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", padx=6, pady=(2, 8))
+        self.ttk.Button(row, text="Change how it starts…", command=self._pc_change_start).pack(side="left")
+        self.ttk.Separator(box).pack(fill="x", padx=6)
+        self._pc_new = self._responsive_label(box, text="")
+        self._pc_new.pack(fill="x", padx=6, pady=(6, 2))
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", padx=6, pady=(2, 8))
+        self.ttk.Button(row, text="Scan for new and missing games", command=self._run_pc_scan).pack(side="left")
+        self._pc_remove_missing_var = self.tk.BooleanVar(value=False)
+        self.ttk.Checkbutton(row, text="Also take off the games whose program is gone",
+                             variable=self._pc_remove_missing_var).pack(side="left", padx=(10, 0))
 
-        # ── Step 4 — Fix a game's executable ─────────────────────────────────
-        fixexe_lf = self.ttk.LabelFrame(
-            frame, text="Fix a game that launches the wrong program",
-        )
-        fixexe_lf.pack(fill="x", pady=(0, 8))
-
-        self._help_text(
-            fixexe_lf,
-            text="Select a game and scan its folder for launchers, ranked with executables first, then AHK scripts and batch files. Pick the correct file and apply the fix. Other PCLauncher settings are preserved. Works with any PCLauncher-backed system.",
-        ).pack(fill="x", padx=6, pady=(4, 2))
-
-        fixexe_game_row = self.ttk.Frame(fixexe_lf)
-        fixexe_game_row.pack(fill="x", padx=6, pady=(0, 4))
-        self.ttk.Label(fixexe_game_row, text="Game").pack(side="left")
-        self._fixexe_game_var = self.tk.StringVar()
-        self._fixexe_game_combo = self.ttk.Combobox(
-            fixexe_game_row, textvariable=self._fixexe_game_var,
-            state="readonly", width=36,
-        )
-        self._fixexe_game_combo.pack(side="left", padx=6)
-        self._fixexe_game_combo.bind(
-            "<<ComboboxSelected>>", lambda _e: self._fixexe_load_candidates(),
-        )
-        self._fixexe_game_combo.bind("<<ComboboxSelected>>", lambda _e: self._gwm_highlight(
-            lambda name: self._folder_name(name) == self._folder_name(
-                self._fixexe_game_var.get().replace(_NOT_IN_WHEEL_SUFFIX, ""))), add=True)
-        self.ttk.Button(
-            fixexe_game_row, text="↻", width=3,
-            command=self._refresh_fixexe_games,
-        ).pack(side="left")
-
-        self.ttk.Label(
-            fixexe_lf,
-            text="Candidates in game folder and subfolders (ranked — real .exe files first):",
-        ).pack(anchor="w", padx=6, pady=(4, 0))
-        fixexe_lb_frame = self.ttk.Frame(fixexe_lf)
-        fixexe_lb_frame.pack(fill="x", padx=6, pady=(2, 4))
-        self._fixexe_listbox = self.tk.Listbox(
-            fixexe_lb_frame, height=5, selectmode="single",
-            activestyle="none",
-        )
-        fixexe_lb_vsb = self._vertical_scrollbar(fixexe_lb_frame, self._fixexe_listbox)
-        self._fixexe_listbox.pack(side="left", fill="both", expand=True)
-        fixexe_lb_vsb.pack(side="right", fill="y")
-        self._fixexe_listbox.bind(
-            "<<ListboxSelect>>", lambda _e: self._fixexe_on_select(),
-        )
-
-        fixexe_path_row = self.ttk.Frame(fixexe_lf)
-        fixexe_path_row.pack(fill="x", padx=6, pady=(0, 4))
-        self.ttk.Label(fixexe_path_row, text="Executable path:").pack(side="left")
-        self._fixexe_path_var = self.tk.StringVar()
-        self.ttk.Entry(
-            fixexe_path_row, textvariable=self._fixexe_path_var, width=55,
-        ).pack(side="left", padx=6, fill="x", expand=True)
-        self.ttk.Button(
-            fixexe_path_row, text="Browse",
-            command=self._fixexe_browse,
-        ).pack(side="left", padx=(0, 2))
-
-        fixexe_btns = self.ttk.Frame(fixexe_lf)
-        fixexe_btns.pack(anchor="w", padx=6, pady=(0, 8))
-        self.ttk.Button(
-            fixexe_btns, text="Apply fix",
-            command=self._run_fixexe,
-        ).pack(side="left")
-        self.ttk.Label(
-            fixexe_btns,
-            text="Updates Application= and WorkingFolder= in the PCLauncher INI.",
-            foreground=_FG_DIM,
-        ).pack(side="left", padx=10)
-
+        self._when_shown("Games", self._games_shown)
         return frame
 
     # ── Main Menu table helpers ───────────────────────────────────────────────
@@ -8471,103 +8308,154 @@ class _SpinDoctorGUI:
         from pathlib import Path as _Path
         return _Path(hdir) / "Databases" / "Main Menu" / "Main Menu.xml"
 
-    def _mm_refresh(self, *, discard: bool = False) -> None:
-        """Re-read Main Menu.xml via :mod:`spindoctor.mainmenu`.
+    @staticmethod
+    def _read_main_menu(cfg) -> "tuple[list, str, bool]":
+        """The main menu's rows, why there are none, and whether its file is damaged.
+        Safe off the Tk thread."""
+        from . import mainmenu as _mm_mod
 
-        Going through the shared module (rather than parsing the XML
-        in-process) ensures the GUI sees the file the same way the CLI
-        does — there's only one reader, so the GUI can't disagree with
-        ``spindoctor mainmenu`` about whether a system is hidden, which
-        previously corrupted Main Menu.xml on save.
-
-        Unsaved moves and visibility changes are only thrown away after
-        the user agrees, unless *discard* says the file was just replaced.
-        """
-        if getattr(self, "_mm_dirty", False) and not discard and not self.messagebox.askyesno(
-            "Discard unsaved changes?",
-            "The Main Menu table has changes that are not saved yet.\n\n"
-            "Reload Main Menu.xml and lose them?",
-        ):
-            return
-        self._mm_dirty = False
-        xml_path = self._mm_xml_path()
-        if xml_path is None:
-            self._mm_data = []
-            self._mm_repopulate_tree()
-            self._append_output(
-                "Main Menu: the HyperSpin folder isn't set. Set it on the Setup page first.\n"
-            )
-            self._flash_status("The main menu table is empty: set the HyperSpin folder in Setup first.",
-                               revert_after_ms=None)
-            return
-        if not xml_path.exists():
-            self._mm_data = []
-            self._mm_repopulate_tree()
-            self._append_output(f"Main Menu.xml not found: {xml_path}\n")
-            self._flash_status(
-                f"The main menu table is empty: there is no {xml_path}. Check the HyperSpin folder in Setup.",
-                revert_after_ms=None)
-            return
+        if cfg.load_error:
+            return [], f"SpinDoctor's settings can't be read: {cfg.load_error}", False
+        if not (cfg.hyperspin_dir or "").strip():
+            return [], "Set the HyperSpin folder in Setup first.", False
+        path = cfg.databases_dir / "Main Menu" / "Main Menu.xml"
+        if not path.exists():
+            return [], f"There is no {path}. Check the HyperSpin folder in Setup.", False
         try:
-            from . import mainmenu as _mm_mod
-            cfg = load_config()
             menu = _mm_mod.load_main_menu(cfg)
-        except Exception as exc:  # noqa: BLE001 — surface every parse error
-            # Reset to an empty Treeview so the user doesn't see stale
-            # rows from the last successful load, then surface the error
-            # via the Output pane + Logs tab + a status-bar flash (with a
-            # bell so they actually notice) — no modal to click through.
-            self._mm_data = []
+        except Exception as exc:  # noqa: BLE001 — every parse error is shown
+            return [], f"Main Menu.xml can't be read: {exc}\n{path}", True
+        return [{"system": e.system, "enabled": e.enabled or "Yes"} for e in menu.entries], "", False
+
+    def _mm_refresh(self, *, discard: bool = False) -> None:
+        """Read the main menu again in place of what the table shows.
+
+        Changes that aren't saved only go after the user agrees, unless
+        *discard* says the file was just replaced.
+        """
+        if not discard:
+            count = self._mm_unsaved()
+            if count and not self.messagebox.askyesno(
+                "Undo changes?",
+                f"The list has {count} change{'s' if count != 1 else ''} that {'are' if count != 1 else 'is'} "
+                "not saved yet.\n\nLose them, and show what is saved?",
+            ):
+                return
+            self._ws_pending = {}
+        self._mm_dirty = False
+        self._mm_read(replace=True)
+
+    def _mm_undo(self) -> None:
+        if not self._mm_unsaved():
+            self._flash_status("There are no changes to undo.")
+        self._mm_refresh()
+
+    def _mm_read(self, *, replace: bool = False) -> None:
+        """Read the main menu off the Tk thread and show what differs, or with
+        *replace* all of it. Goes through :mod:`spindoctor.mainmenu`, like the CLI."""
+        self._mm_reads = read = getattr(self, "_mm_reads", 0) + 1
+
+        def show(found) -> None:
+            if self._mm_reads != read or getattr(self, "_mm_save_running", False):
+                return      # a newer one is on its way, or a save, which reads it again
+            rows, problem, damaged = found
+            if damaged and problem != self._mm_problem:
+                self._report_action_error("mainmenu read", "Main Menu.xml could not be read", (
+                    f"{problem}\n\nIt may be open in another program, or damaged. To put a copy back, use More > "
+                    "Restore the menu from a backup on Systems."))
+            self._mm_problem = problem
+            if not problem and not replace:
+                self._show_main_menu_rows(rows)
+            elif replace or not self._mm_dirty:
+                self._mm_data, self._mm_loaded = rows, [dict(row) for row in rows]
             self._mm_repopulate_tree()
-            self._append_output(
-                f"Error reading Main Menu.xml: {exc}\n"
-                f"  Path: {xml_path}\n"
-            )
-            self._report_action_error(
-                "mainmenu refresh",
-                "Main Menu.xml could not be parsed",
-                f"Could not read Main Menu.xml:\n  {xml_path}\n\n"
-                f"{exc}\n\n"
-                "Common causes: the file is open in another editor, the "
-                "XML is malformed (re-save it from HyperHQ if so), or the "
-                "file was truncated mid-write. The Output pane has the "
-                "raw error if you need to share it.",
-            )
-            return
-        self._mm_data = [
-            {"system": entry.system, "enabled": entry.enabled or "Yes"}
-            for entry in menu.entries
-        ]
-        self._mm_loaded = [dict(row) for row in self._mm_data]
+
+        self._run_background(lambda: self._read_main_menu(load_config()), show,
+                             lambda exc: show(([], f"The main menu can't be read: {exc}", False)))
+
+    @staticmethod
+    def _mm_visible(row: dict) -> bool:
+        return (row["enabled"] or "Yes").strip().lower() != "no"
+
+    def _mm_entry(self, system: str) -> Optional[dict]:
+        """The main menu's row for *system*, or None when it isn't on the menu."""
+        return next((row for row in self._mm_data if row["system"].lower() == system.lower()), None)
+
+    def _mm_off_menu(self) -> "list[str]":
+        """The systems with folders on the disk that the main menu doesn't have."""
+        on_menu = {row["system"].lower() for row in self._mm_data} | {"main menu"}
+        return [name for name in getattr(self, "_system_scan", ((), ()))[0] if name.lower() not in on_menu]
+
+    def _mm_unsaved(self) -> int:
+        """How many changes aren't saved: the order counts as one, and so does each
+        system shown or hidden, and each new start."""
+        count = len(self._ws_pending)
+        if self._mm_dirty:
+            was = {row["system"]: self._mm_visible(row) for row in self._mm_loaded}
+            count += [row["system"] for row in self._mm_data] != [row["system"] for row in self._mm_loaded]
+            count += sum(was.get(row["system"], True) != self._mm_visible(row) for row in self._mm_data)
+        return count
+
+    def _mm_changed(self) -> None:
+        """Show the table after an edit, and whether it still differs from the file."""
+        self._mm_dirty = (
+            [(row["system"], self._mm_visible(row)) for row in self._mm_data]
+            != [(row["system"], self._mm_visible(row)) for row in self._mm_loaded])
         self._mm_repopulate_tree()
-        self._append_output(
-            f"Main Menu loaded: {len(self._mm_data)} system(s) from {xml_path}\n"
-        )
 
     def _mm_repopulate_tree(self) -> None:
-        self._mm_tree.delete(*self._mm_tree.get_children())
-        for i, entry in enumerate(self._mm_data, start=1):
-            visible = "Yes" if entry["enabled"].strip().lower() != "no" else "No"
-            tag = "hidden" if visible == "No" else ""
-            self._mm_tree.insert(
-                "", "end", iid=str(i),
-                values=(i, entry["system"], visible),
-                tags=(tag,),
-            )
+        from . import wheel_start as _ws
 
-    def _mm_selected_index(self) -> int:
-        """Return 0-based index of the selected row, or -1 if nothing selected."""
-        sel = self._mm_tree.selection()
-        if not sel:
-            return -1
-        values = self._mm_tree.item(sel[0], "values")
-        return int(values[0]) - 1  # values[0] is 1-based position
+        if getattr(self, "_mm_table", None) is None:
+            return
+        first = not self._mm_shown
+        picked = self._mm_picked()
+        labels = dict(self._WHEEL_START_CHOICES)
+        starts = {row.name.lower(): row for row in self._ws_rows}
+        was = {row["system"]: self._mm_visible(row) for row in self._mm_loaded}
+        rows, tags, self._mm_shown = [], {}, {}
+        for i, entry in enumerate(self._mm_data, start=1):
+            name, visible = entry["system"], self._mm_visible(entry)
+            start, pending = starts.get(name.lower()), self._ws_pending.get(name.lower())
+            if pending:
+                text = f"{labels[pending]}, not saved"
+            elif start is None:
+                text = "–" if starts else ""
+            elif start.path is None:
+                text = "No settings file"
+            elif start.mode is None:
+                text = f"Can't read it: {start.error}"
+            else:
+                text = labels.get(start.mode) or _ws.DESCRIPTIONS[start.mode]
+            rows.append((str(i), (i, name, "Yes" if visible else "Hidden", text)))
+            if pending or was.get(name, visible) != visible:
+                tags[str(i)] = "warn"
+            elif not visible:
+                tags[str(i)] = "dim"
+            self._mm_shown[str(i)] = name
+        for i, name in enumerate(self._mm_off_menu()):
+            rows.append((f"off{i}", ("–", f"{name}, not on the menu", "", "")))
+            tags[f"off{i}"] = "dim"
+            self._mm_shown[f"off{i}"] = name
+        self._mm_table.fill(rows, tags=tags)
+        self._mm_table.set_empty(self._mm_problem or "No systems found. Press New system… to add the first one.")
+        self._mm_pick_rows(picked or ([self._ovr_system_var.get()] if first else []), see=first)
+        count = self._mm_unsaved()
+        if count:
+            self._mm_note.configure(text=f"{count} unsaved change{'s' if count != 1 else ''}", style="Warn.TLabel")
+        else:
+            self._mm_note.configure(text=self._mm_problem if rows else "", style="Warn.TLabel")
+
+    def _mm_selected(self) -> "list[int]":
+        """The 0-based positions of the picked systems that are on the menu."""
+        return sorted(int(iid) - 1 for iid in self._mm_tree.selection() if iid.isdigit())
 
     def _move_wheel_row(self, prefix: str, step=None) -> None:
-        idx = getattr(self, f"_{prefix}_selected_index")()
-        if idx < 0:
-            noun = "row" if prefix == "mm" else "game"
-            self._set_status(f"Select a {noun} in the table first.")
+        """Move the picked rows one up (*step* -1) or down (1), or to the number
+        typed beside Go. Several picked rows move together."""
+        picked = getattr(self, f"_{prefix}_selected")()
+        if not picked:
+            self._set_status("Select a row in the table first." if prefix == "mm" else "Select a game in the table first.")
             return
         data = getattr(self, f"_{prefix}_data")
         if step is None:
@@ -8580,34 +8468,33 @@ class _SpinDoctorGUI:
             if not 0 <= target < len(data):
                 self._set_status(f"Position must be between 1 and {len(data)}.")
                 return
+            going, taken = [data[i] for i in picked], set(picked)
+            rest = [row for i, row in enumerate(data) if i not in taken]
+            target = min(target, len(rest))
+            data[:] = rest[:target] + going + rest[target:]
+            now = list(range(target, target + len(going)))
         else:
-            target = idx + step
-            if target < 0:
+            if picked[0] + step < 0:
                 self._set_status("Already at the top.")
                 return
-            if target >= len(data):
+            if picked[-1] + step >= len(data):
                 self._set_status("Already at the bottom.")
                 return
-        if target == idx:
+            for i in picked if step < 0 else reversed(picked):
+                data.insert(i + step, data.pop(i))
+            now = [i + step for i in picked]
+        if now == picked:
             return
-        data.insert(target, data.pop(idx))
-        setattr(self, f"_{prefix}_dirty", True)
         tree = getattr(self, f"_{prefix}_tree")
-        # Row IIDs are positions, so only the rows between the two ends change.
-        for pos in range(min(idx, target), max(idx, target) + 1):
-            entry = data[pos]
-            if prefix == "mm":
-                visible = "Yes" if entry["enabled"].strip().lower() != "no" else "No"
-                tree.item(
-                    str(pos + 1), values=(pos + 1, entry["system"], visible),
-                    tags=("hidden" if visible == "No" else "",),
-                )
-            else:
-                tree.item(str(pos + 1), values=(pos + 1, entry["name"], entry["description"]))
-        iid = str(target + 1)
-        tree.selection_set(iid)
-        tree.focus(iid)     # the arrow keys go on from here
-        tree.see(iid)
+        if prefix == "mm":
+            self._mm_changed()
+        else:
+            self._gwm_rows_moved(min(picked[0], now[0]), max(picked[-1], now[-1]))
+        rows = [str(i + 1) for i in now if tree.exists(str(i + 1))]
+        tree.selection_set(rows)
+        if rows:
+            tree.focus(rows[0])     # the arrow keys go on from here
+            tree.see(rows[-1 if (step or 0) > 0 else 0])
 
     def _mm_move_up(self) -> None:
         self._move_wheel_row("mm", -1)
@@ -8619,21 +8506,45 @@ class _SpinDoctorGUI:
         self._move_wheel_row("mm")
 
     def _mm_toggle_visible(self) -> None:
-        idx = self._mm_selected_index()
-        if idx < 0:
-            self._set_status("Select a row in the table first.")
+        """Hide the picked systems, or show them when the first one is hidden."""
+        picked = self._mm_selected()
+        if not picked:
+            self._flash_validation("Pick a system that is on the menu first.")
             return
-        current = self._mm_data[idx]["enabled"].strip().lower()
-        self._mm_data[idx]["enabled"] = "No" if current != "no" else "Yes"
-        self._mm_dirty = True
-        self._mm_repopulate_tree()
-        iid = str(idx + 1)
-        self._mm_tree.selection_set(iid)
-        self._mm_tree.see(iid)
+        enabled = "No" if self._mm_visible(self._mm_data[picked[0]]) else "Yes"
+        for i in picked:
+            self._mm_data[i]["enabled"] = enabled
+        self._mm_changed()
+        self._systems_row_picked()
+
+    def _mm_save(self) -> None:
+        """Save the order, what is hidden, and where wheels start."""
+        if self._mm_dirty:
+            self._mm_save_order()
+        elif self._ws_pending:
+            if self._global_apply_var.get() and not self.messagebox.askyesno(
+                    "Save changes?", self._mm_save_question(0)):
+                return
+            self._ws_save()
+        else:
+            self._flash_status("There are no changes to save.")
+
+    def _mm_save_question(self, systems: int) -> str:
+        """What a save changes. *systems* is how many go in Main Menu.xml, or 0 when it stays."""
+        from . import wheel_start as _ws
+
+        lines = []
+        if systems:
+            lines.append(f"• Main Menu.xml: the order and visibility of {systems} systems, as in the list")
+        for mode, wheels in self._ws_steps():
+            lines.append(f"• Start on {_ws.DESCRIPTIONS[mode]}: {_listed(wheels)}")
+        return "Save these changes?\n\n" + "\n".join(lines) + "\n\n" + (
+            "Each Settings\\<System>.ini is backed up first. Close HyperSpin first: where wheels start isn't "
+            "changed while it runs.\n\n" if self._ws_pending else "")
 
     def _mm_save_order(self) -> None:
-        """Persist the table's current order + visibility via
-        :func:`spindoctor.mainmenu.save_main_menu`.
+        """Save the table's order and visibility via
+        :func:`spindoctor.mainmenu.save_main_menu`, then where wheels start.
 
         Single canonical writer (the one the CLI uses) handles backup,
         XML declaration, comments (kept until wheels move), and the legacy
@@ -8643,9 +8554,7 @@ class _SpinDoctorGUI:
         """
         xml_path = self._mm_xml_path()
         if xml_path is None or not xml_path.exists():
-            self._flash_validation(
-                "Main Menu.xml not found. Check the HyperSpin folder on the Setup page, then refresh."
-            )
+            self._flash_validation("There is no Main Menu.xml to save to. Check the HyperSpin folder in Setup.")
             return
         if not self._mm_data:
             self._flash_validation("No systems loaded.")
@@ -8673,7 +8582,7 @@ class _SpinDoctorGUI:
         if not self._global_apply_var.get():
             self._set_status(
                 f"[DRY RUN] Would save the Main Menu order ({len(rows)} systems). "
-                "Turn on Apply changes and click Save order to commit."
+                "Turn on Apply changes and press Save changes to write it."
             )
             self._record_action(
                 f"mainmenu save-order → {xml_path.name}",
@@ -8688,15 +8597,16 @@ class _SpinDoctorGUI:
                 + "  Nothing written: Apply changes is off.\n",
                 dry_run=True,
             )
+            if self._ws_steps():
+                self._ws_save()
             return
         # Two writers would each read, change and rewrite Main Menu.xml, and
         # the last one to finish would silently undo the other's changes.
         if self._refused_as_busy():
             return
         if not self.messagebox.askyesno(
-            "Save Main Menu order",
-            f"This will overwrite {xml_path.name} with the current table order "
-            "and visibility settings.\n\n"
+            "Save changes?",
+            self._mm_save_question(len(rows))
             + (f"{notes}\n" if notes else "")
             + ("Wheels move, so the comments in the file will be removed.\n\n" if comments_go else "")
             + "Continue?",
@@ -8764,8 +8674,7 @@ class _SpinDoctorGUI:
                 if row["enabled"] == was.get(row["system"]):
                     row["enabled"] = written.get(row["system"], row["enabled"])
         self._mm_loaded = [dict(row) for row in rows]
-        if self._mm_data != shown:
-            self._mm_repopulate_tree()
+        self._mm_repopulate_tree()
         if notes:
             record.append(notes)
             self._append_output(notes)
@@ -8776,6 +8685,8 @@ class _SpinDoctorGUI:
         self._refresh_logs_tab()
         # Also drops a reload that read the menu before this save.
         self._reload_changed_views()
+        if self._ws_steps():
+            self._ws_save()
 
     def _mm_save_failed(self, record: "_RunRecord", msg: str) -> None:
         self._mm_save_running = False
@@ -8907,8 +8818,8 @@ class _SpinDoctorGUI:
             xml_path,
             no_backups_hint=(
                 f"No .YYYYMMDD_HHMMSS.bak sidecars exist next to "
-                f"{xml_path.name}.\n\nSpinDoctor writes one before every "
-                f"Save Order when config.backup_before_modify is on "
+                f"{xml_path.name}.\n\nSpinDoctor writes one each time it "
+                f"saves the menu when config.backup_before_modify is on "
                 f"(the default)."
             ),
             on_complete=self._mm_restore_done,
@@ -8995,29 +8906,47 @@ class _SpinDoctorGUI:
         self.root.wait_window(win)
         return choice["path"]
 
-    def _run_mainmenu_sort(self) -> None:
-        strategy = self._mainmenu_sort_var.get()
+    def _run_mainmenu_sort(self, strategy: str) -> None:
+        """Run `mainmenu sort`, which sorts the saved menu."""
+        count = self._mm_unsaved()
+        if count:
+            self._flash_validation(f"Sorting works on the saved menu. Save or undo your {count} unsaved "
+                                   f"change{'s' if count != 1 else ''} first.")
+            return
         args = ["mainmenu", "sort", strategy]
         if self._global_apply_var.get():
+            by = {"alpha": "from A to Z", "manufacturer": "by maker", "year": "by year"}[strategy]
+            if not self.messagebox.askyesno(
+                "Sort the main menu?",
+                f"Put the systems on the main menu in order {by}? The order it has now is replaced right away."
+                + (" A backup is made first." if load_config().backup_before_modify else ""),
+            ):
+                return
             args.append("--apply")
         self._run_cli("spindoctor", args)
 
-    def _run_mainmenu_action(self, sub: str) -> None:
-        system = self._mainmenu_system_var.get().strip()
-        if not system:
-            self._flash_validation(
-                "Select a system from the dropdown before clicking Add or Remove."
-            )
+    def _mm_put_on_or_take_off(self) -> None:
+        """Take the picked systems off the menu, or put them on when none is on it."""
+        picked = self._mm_picked()
+        if not picked:
+            self._flash_validation("Pick one or more systems in the list first.")
             return
-        what = f"Add '{system}' to" if sub == "add" else f"Remove '{system}' from"
-        if self._global_apply_var.get() and not self.messagebox.askyesno(
-            "Add to main menu?" if sub == "add" else "Remove from main menu?",
-            f"{what} the main menu?\n\nThis writes Main Menu.xml right away."
+        on_menu = [name for name in picked if self._mm_entry(name) is not None]
+        self._run_mainmenu_action("remove" if on_menu else "add", on_menu or picked)
+
+    def _run_mainmenu_action(self, sub: str, systems: "list[str]") -> None:
+        """Run `mainmenu add` or `remove` for each of *systems*."""
+        applied, names = self._global_apply_var.get(), _listed([f"'{name}'" for name in systems])
+        what = f"Put {names} on the main menu?" if sub == "add" else f"Take {names} off the main menu?"
+        if applied and not self.messagebox.askyesno(
+            "Put on the menu?" if sub == "add" else "Take off the menu?",
+            f"{what}\n\nThis writes Main Menu.xml right away."
+            + ("" if sub == "add" else " The games and files stay.")
             + (" A backup is made first." if load_config().backup_before_modify else ""),
         ):
             return
-        self._run_cli("spindoctor", _with_names(
-            ["mainmenu", sub], [system], ["--apply"] if self._global_apply_var.get() else []))
+        self._run_steps([(name, _with_names(["mainmenu", sub], [name], ["--apply"] if applied else []))
+                         for name in systems], "The main menu is done.")
 
     def _run_inspect(self) -> None:
         system = self._inspect_system_var.get().strip()
@@ -9611,16 +9540,16 @@ class _SpinDoctorGUI:
         self._meta_strip_variant_var.set(bool(load_config().strip_variant_tags_in_display_name))
 
     def _run_steps(self, steps: list[tuple[str, list[str]]], done: str, note: str = "",
-                   after: Optional[Callable[[], None]] = None) -> bool:
+                   after: Optional[Callable[[int], None]] = None) -> bool:
         """Run *steps* (name, arguments) one after another, and stop at the first
-        that fails. *after* runs at the end, or where it stopped. Returns whether
-        the first one started."""
-        after = after or (lambda: None)
+        that fails. *after* gets how many worked, at the end or where it stopped.
+        Returns whether the first one started."""
+        after = after or (lambda _worked: None)
         if len(steps) == 1:
             def finished(rc: int) -> None:
                 if rc == 0 and note:
                     self._append_output(f"\n{note}")
-                after()
+                after(int(rc == 0))
 
             return self._run_cli("spindoctor", steps[0][1], on_complete=finished)
         total = len(steps)
@@ -9630,13 +9559,13 @@ class _SpinDoctorGUI:
         def run_next(number: int, rc: int) -> bool:
             if rc != 0:
                 self._skip_rest_of_chain(rc)
-                after()
+                after(number - 2)
                 return False
             if number > total:
                 self._chain_end()
                 self._append_output(f"\n{done}\n{note}")
                 self._set_status(done)
-                after()
+                after(total)
                 return True
             self._chain_advance(number)
             name, args = steps[number - 1]
@@ -11388,7 +11317,7 @@ class _SpinDoctorGUI:
         steps = [("ignored games", _with_names(
             ["ignore", "remove"], games, [] if system == "_global" else ["--system", system]))
             for system, games in picked.items()]
-        self._run_steps(steps, "The games are no longer ignored.", after=self._refresh_ignored)
+        self._run_steps(steps, "The games are no longer ignored.", after=lambda _worked: self._refresh_ignored())
 
     # ── free up space ─────────────────────────────────────────────────────────
 
@@ -11648,613 +11577,315 @@ class _SpinDoctorGUI:
 
         self._run_with_file_list(args, files, done)
 
-    def _refresh_fixexe_games(self) -> None:
-        """List the selected system's game folders, read off the Tk thread."""
-        combo = getattr(self, "_fixexe_game_combo", None)
-        if combo is None:
-            return
-        system = self._fixexe_system_var.get().strip()
-        # Nothing of the last system stays pickable while this one is read.
-        combo["values"] = []
-        self._fixexe_game_var.set("")
-        self._fixexe_clear_candidates()
-        # Strip badge on user selection (one-time binding per combo lifetime).
-        if not getattr(combo, "_game_badge_bound", False):
-            combo._game_badge_bound = True  # type: ignore[attr-defined]
-            def _strip_game_badge(event, _v=self._fixexe_game_var):
-                val = _v.get()
-                if val.endswith(_NOT_IN_WHEEL_SUFFIX):
-                    _v.set(val[:-len(_NOT_IN_WHEEL_SUFFIX)])
-            combo.bind("<<ComboboxSelected>>", _strip_game_badge, add=True)
-        if not system:
-            return
 
-        def show(found) -> None:
-            games, listed = found
-            combo["values"] = self._pc_game_labels(games, listed)
-            # Keep the var clean so all three _fixexe_game_var.get() call sites
-            # receive the raw game name without the badge.
-            self._fixexe_game_var.set(games[0] if games else "")
-            if games:
-                self._fixexe_load_candidates()
-            self._gwm_pick_game()
+    # ── Systems tab ───────────────────────────────────────────────────────────
+    # One table: the main menu's systems, then the systems that aren't on it.
+    # The order, what is hidden, and where a wheel starts wait for Save changes.
+    # The folds are about the one system picked in the table.
 
-        self._fixexe_look(lambda: self._scan_fixexe_games(system), show)
-
-    @staticmethod
-    def _pc_game_labels(games, listed) -> "list[str]":
-        return [g if g.lower() in listed else g + _NOT_IN_WHEEL_SUFFIX for g in games]
-
-    def _show_pc_games(self, games, listed) -> None:
-        """Fill the PC game picker again, keeping the picked game while it exists."""
-        combo = self._fixexe_game_combo
-        labels = self._pc_game_labels(games, listed)
-        if [str(label) for label in combo["values"]] == labels:
-            return
-        combo["values"] = labels
-        if self._fixexe_game_var.get() not in games:
-            self._fixexe_game_var.set("")
-            self._fixexe_clear_candidates()
-
-    def _fixexe_look(self, work, show) -> None:
-        """Run *work* off the Tk thread and *show* its result, unless another
-        system or game has been picked by then."""
-        look = self._fixexe_looking = object()
-
-        def done(found) -> None:
-            if self._fixexe_looking is look:
-                self._fixexe_looking = None
-                show(found)
-
-        def failed(_exc) -> None:
-            if self._fixexe_looking is look:
-                self._fixexe_looking = None
-
-        self._run_background(work, done, failed)
-
-    @staticmethod
-    def _scan_fixexe_games(system: str) -> "tuple[list[str], set[str]]":
-        """*system*'s game folders and the other games PCLauncher starts, and the
-        games in its database (lower case)."""
-        # Scan the ROM directory so games that exist on disk but are not yet
-        # in the HyperSpin XML (e.g. newly installed GOG titles) still appear.
-        try:
-            cfg = load_config()
-            system_dir = Path(cfg.roms_dir) / system
-            if not system_dir.exists():
-                # Try a case-insensitive match in case the ROM folder name
-                # differs in case from the selected system name.
-                roms_root = Path(cfg.roms_dir)
-                system_dir = next(
-                    (p for p in roms_root.iterdir()
-                     if p.is_dir() and p.name.lower() == system.lower()),
-                    system_dir,
-                )
-            games = sorted(
-                p.name for p in system_dir.iterdir() if p.is_dir()
-            ) if system_dir.exists() else []
-        except Exception:  # noqa: BLE001
-            return [], set()
-        try:
-            setup = PcSetup(system, cfg)
-            may_start_programs = setup.uses_pclauncher("") or bool(setup.overrides)
-        except Exception:  # noqa: BLE001 - no RocketLauncher settings to go by
-            setup, may_start_programs = None, False
-
-        # The picker badges any game folder that has no matching entry in the
-        # system's HyperSpin XML.  Other game pickers read from the XML directly
-        # so all their entries are already in the database — only this picker
-        # needs the annotation.
-        listed: set[str] = set()
-        if games or may_start_programs:
-            try:
-                names = list(load_database(system, cfg.databases_dir).games())
-                listed = {n.lower() for n in names}
-            except Exception:  # noqa: BLE001
-                return games, listed  # missing / bad XML — skip annotation
-            if may_start_programs:   # also the games installed somewhere else
-                folders = {_SpinDoctorGUI._folder_name(g) for g in games}
-                games = sorted(games + [
-                    n for n in names if _SpinDoctorGUI._folder_name(n) not in folders and setup.uses_pclauncher(n)])
-        return games, listed
-
-    def _fixexe_clear_candidates(self) -> None:
-        self._fixexe_looking = None
-        lb = getattr(self, "_fixexe_listbox", None)
-        if lb is not None:
-            lb.delete(0, "end")
-        self._fixexe_path_var.set("")
-
-    def _fixexe_load_candidates(self) -> None:
-        """Populate the exe listbox for the selected game, read off the Tk thread."""
-        system = self._fixexe_system_var.get().strip()
-        game = self._fixexe_game_var.get().strip()
-        lb = getattr(self, "_fixexe_listbox", None)
-        if lb is None:
-            return
-        self._fixexe_clear_candidates()
-        if not (system and game):
-            return
-
-        def show(paths) -> None:
-            for p in paths:
-                lb.insert("end", str(p))
-            # A program picked with Browse or typed in the meantime stays.
-            if paths and not self._fixexe_path_var.get().strip():
-                lb.selection_set(0)
-                self._fixexe_path_var.set(str(paths[0]))
-
-        def look():
-            folder = PcSetup(system, load_config()).game_folder(game)
-            return list_exe_candidates(folder, game) if folder is not None else []
-
-        self._fixexe_look(look, show)
-
-    def _fixexe_on_select(self) -> None:
-        lb = getattr(self, "_fixexe_listbox", None)
-        if lb is None:
-            return
-        sel = lb.curselection()
-        if sel:
-            self._fixexe_path_var.set(lb.get(sel[0]))
-
-    def _run_fixexe(self) -> None:
-        system = self._fixexe_system_var.get().strip()
-        game = self._fixexe_game_var.get().strip()
-        exe = self._fixexe_path_var.get().strip()
-        if getattr(self, "_fixexe_looking", None) is not None and not exe:
-            self._flash_validation("Still reading the game folders. Try again in a moment.")
-            return
-        if not system:
-            self._flash_validation("Pick a system in the sidebar first.")
-            return
-        if not game:
-            self._flash_validation(
-                "Pick a game first." if self._fixexe_game_combo["values"] else
-                f"{system} has no game that PCLauncher starts, so there is nothing to fix here.")
-            return
-        options = ["--apply"] if self._global_apply_var.get() else []
-        if exe:
-            options += ["--exe", exe]
-        self._run_cli("spindoctor", _with_names(["pc-fix-exe"], [system, game], options))
-
-    def _fixexe_browse(self) -> None:
-        """Open a native file browser to locate any executable on the system."""
-        current = self._fixexe_path_var.get().strip()
-        if current and Path(current).parent.exists():
-            initial_dir = str(Path(current).parent)
-        else:
-            try:
-                cfg = load_config()
-                system = self._fixexe_system_var.get().strip()
-                game = self._fixexe_game_var.get().strip()
-                initial_dir = str(PcSetup(system, cfg).game_folder(game) or Path(cfg.roms_dir))
-            except Exception:  # noqa: BLE001
-                initial_dir = str(Path.home())
-        path = self.filedialog.askopenfilename(
-            title="Select executable",
-            initialdir=initial_dir,
-            filetypes=[
-                    ("Executables & scripts", "*.exe;*.ahk;*.bat"),
-                    ("AHK scripts", "*.ahk"),
-                    ("Batch files", "*.bat"),
-                    ("All files", "*.*"),
-                ],
-        )
-        if path:
-            # Normalize to native path separators (Tk returns POSIX-style on Windows).
-            self._fixexe_path_var.set(str(Path(path)))
-
-    # ── Systems tab (Main menu carousel + system management) ─────────────────
+    #: Where a wheel can start, in the order shown.
+    _WHEEL_START_CHOICES = (
+        ("first", "First game"),
+        ("last", "Last game it was on"),
+        ("random", "Random game"),
+    )
+    #: The ROM folder layouts ``config system set --layout`` takes, in words.
+    _LAYOUT_NAMES = (
+        ("", "Standard for this system"),
+        ("per-game-folder", "A folder for each game"),
+        ("multi-disc-m3u", "Discs, with a playlist (.m3u) for each game"),
+        ("flat", "All games in one folder"),
+    )
 
     def _build_systems_tab(self, parent):
         frame = self.ttk.Frame(parent, padding=12)
-
-        # ── Step 1 — Main menu carousel (formerly Main Menu tab) ────────────
-        # All I/O on Main Menu.xml goes through spindoctor.mainmenu —
-        # the same module the CLI uses. The GUI never parses or writes
-        # the XML itself; that would be a parallel implementation and
-        # is exactly what caused the previous Main Menu corruption bug.
-        self._mm_data: list[dict] = []  # [{system, enabled}]
-        self._mm_loaded: list[dict] = []  # the same rows as the file had them
-        self._mm_dirty = False
-
-        mm_lf = self.ttk.LabelFrame(frame, text="Main menu order")
-        mm_lf.pack(fill="x", pady=(0, 8))
+        # Everything in Main Menu.xml is read and written by spindoctor.mainmenu,
+        # the module the CLI uses. A second reader once disagreed with it about
+        # what is hidden, and a save then damaged the file.
+        self._mm_data: list[dict] = []      # [{system, enabled}]
+        self._mm_loaded: list[dict] = []    # the same rows as the file had them
+        self._mm_dirty = False              # the order, or what is hidden, isn't saved
+        self._mm_shown: dict[str, str] = {}     # table row -> system
+        self._mm_problem = ""
+        self._ws_rows: list = []
+        self._ws_problem = ""
+        self._ws_pending: dict[str, str] = {}   # system in lower case -> start, not saved yet
+        self._systems_pick_job = None
 
         self._help_text(
-            mm_lf,
-            text="Refresh to load Main Menu.xml. Reorder with buttons, Alt+Up/Down or a position number. Toggle visible hides or shows a system. Save order writes the changes when Apply changes is on.",
-        ).grid(row=0, column=0, columnspan=2, sticky="ew", padx=6, pady=(6, 8))
+            frame,
+            text="Pick one or more systems (Ctrl or Shift for more), then use the buttons under the list. The order, Hide, and Start on wait until you press Save changes with Apply changes on. Take off menu keeps the system's games and files. Close HyperSpin before you save where wheels start.",
+        ).pack(fill="x")
 
-        # Treeview
-        tree_frame = self.ttk.Frame(mm_lf)
-        tree_frame.grid(row=1, column=0, columnspan=2, sticky="nsew", padx=6, pady=(0, 4))
-        tree_frame.columnconfigure(0, weight=1)
-        tree_frame.rowconfigure(0, weight=1)
+        table = self._mm_table = Table(self, frame, (
+            ("pos", "#", 44), ("system", "System", 300, True),
+            ("visible", "Visible", 80), ("start", "Starts on", 190),
+        ), height=14, selectmode="extended", empty="Reading the main menu…")
+        table.frame.pack(fill="x", pady=(0, 6))
+        tree = self._mm_tree = table.tree
+        tree.bind("<Alt-Up>",   lambda e: self._mm_move_up() or "break")
+        tree.bind("<Alt-Down>", lambda e: self._mm_move_down() or "break")
+        tree.bind("<<TreeviewSelect>>", lambda _e: self._systems_row_picked(), add="+")
 
-        self._mm_tree = self.ttk.Treeview(
-            tree_frame,
-            columns=("pos", "system", "visible"),
-            show="headings",
-            selectmode="browse",
-            height=16,
-        )
-        self._mm_tree.heading("pos",     text="#",       anchor="center")
-        self._mm_tree.heading("system",  text="System",  anchor="w")
-        self._mm_tree.heading("visible", text="Visible", anchor="center")
-        self._mm_tree.column("pos",     width=self._px(50),  stretch=False, anchor="center")
-        self._mm_tree.column("system",  width=self._px(340), stretch=True,  anchor="w")
-        self._mm_tree.column("visible", width=self._px(80),  stretch=False, anchor="center")
-        self._mm_tree.tag_configure("hidden", foreground=_FG_DIMMER)
-
-        vsb = self._vertical_scrollbar(tree_frame, self._mm_tree)
-        self._mm_tree.grid(row=0, column=0, sticky="nsew")
-        vsb.grid(row=0, column=1, sticky="ns")
-        self._mm_tree.bind("<Alt-Up>",   lambda e: self._mm_move_up() or "break")
-        self._mm_tree.bind("<Alt-Down>", lambda e: self._mm_move_down() or "break")
-
-        # Table action buttons
-        # Same toolbar layout as the Games table: row edits, then row
-        # actions on the left; Save order alone on the right. Restore is
-        # a recovery action, so it sits apart from Save order.
-        tbl_btn_row = self.ttk.Frame(mm_lf)
-        tbl_btn_row.grid(row=2, column=0, columnspan=2, sticky="ew", padx=6, pady=(2, 8))
+        row = self.ttk.Frame(frame)
+        row.pack(fill="x", pady=(0, 4))
         self._mm_goto_var = self._reorder_toolbar(
-            tbl_btn_row, self._mm_move_up, self._mm_move_down,
-            self._mm_move_to_pos, save=self._mm_save_order,
-        )
-        self.ttk.Button(
-            tbl_btn_row, text="Toggle visible",
-            command=self._mm_toggle_visible,
-        ).pack(side="left", padx=(14, 0))
-        self.ttk.Separator(tbl_btn_row, orient="vertical").pack(
-            side="left", fill="y", padx=10,
-        )
-        self.ttk.Button(
-            tbl_btn_row, text="Refresh",
-            command=self._mm_refresh,
-        ).pack(side="left")
-        self._sidecar_mm_restore_from_backup_btn = self.ttk.Button(
-            tbl_btn_row, text="Restore from backup",
-            command=self._mm_restore_from_backup,
-        )
-        self._sidecar_mm_restore_from_backup_btn.pack(side="left", padx=(6, 0))
+            row, self._mm_move_up, self._mm_move_down, self._mm_move_to_pos)
+        menu_button(self, row, "Sort", (
+            ("A to Z", lambda: self._run_mainmenu_sort("alpha")),
+            ("By maker", lambda: self._run_mainmenu_sort("manufacturer")),
+            ("By year", lambda: self._run_mainmenu_sort("year")),
+        )).pack(side="left", padx=(8, 0))
+        row = self.ttk.Frame(frame)
+        row.pack(fill="x", pady=(0, 8))
+        self._mm_hide_btn = self.ttk.Button(row, text="Hide", command=self._mm_toggle_visible)
+        self._mm_hide_btn.pack(side="left")
+        self._mm_on_menu_btn = self.ttk.Button(
+            row, text="Take off menu", width=13, command=self._mm_put_on_or_take_off)
+        self._mm_on_menu_btn.pack(side="left", padx=(4, 0))
+        menu_button(self, row, "Start on", [
+            (label, lambda m=mode: self._ws_choose(m)) for mode, label in self._WHEEL_START_CHOICES
+        ]).pack(side="left", padx=(4, 0))
+        self.ttk.Button(row, text="New system…", command=self._open_new_system).pack(
+            side="left", padx=(14, 0))
+        more = menu_button(self, row, "More", (
+            ("Pick every system on the menu", self._mm_pick_all),
+            ("Restore the menu from a backup…", self._mm_restore_from_backup),
+            None,
+            ("List systems", lambda: self._run_cli("spindoctor", ["systems"])),
+            ("Show the settings saved for every system",
+             lambda: self._run_cli("spindoctor", ["config", "system", "list"])),
+        ))
+        more.pack(side="left", padx=(4, 0))
         self._sidecar_restore_buttons = getattr(self, "_sidecar_restore_buttons", [])
-        self._sidecar_restore_buttons.append(self._sidecar_mm_restore_from_backup_btn)
+        self._sidecar_restore_buttons.append(more)
 
-        # Sort
-        sort_frame = self.ttk.LabelFrame(mm_lf, text="Sort all systems")
-        sort_frame.grid(row=3, column=0, columnspan=2, sticky="ew", padx=6, pady=(0, 6))
+        row = self.ttk.Frame(frame)
+        row.pack(fill="x", pady=(0, 2))
+        self.ttk.Button(row, text="Save changes", style="Main.TButton", command=self._mm_save).pack(side="left")
+        self.ttk.Button(row, text="Undo changes", command=self._mm_undo).pack(side="left", padx=(6, 0))
+        self._mm_note = self._responsive_label(row, text="")
+        self._mm_note.pack(side="left", fill="x", expand=True, padx=(10, 0))
 
-        self.ttk.Label(sort_frame, text="Strategy").grid(
-            row=0, column=0, sticky="w", padx=6, pady=4,
-        )
-        self._mainmenu_sort_var = self.tk.StringVar(value="alpha")
-        self.ttk.Combobox(
-            sort_frame, textvariable=self._mainmenu_sort_var,
-            values=["alpha", "manufacturer", "year"],
-            state="readonly", width=14,
-        ).grid(row=0, column=1, sticky="w", padx=4)
-        self.ttk.Button(
-            sort_frame, text="Sort", command=self._run_mainmenu_sort,
-        ).grid(row=0, column=2, sticky="w", padx=4, pady=4)
+        self._build_system_settings(frame)
+        self._build_system_folders(frame)
+        self._build_boot_intros(frame)
+        self._when_shown("Systems", self._systems_shown)
+        return frame
 
-        # Add / remove an existing system on the main menu (not the same
-        # as "Add a new system" below, which creates one).
-        mgmt_frame = self.ttk.LabelFrame(mm_lf, text="Add or remove on main menu")
-        mgmt_frame.grid(row=4, column=0, columnspan=2, sticky="ew", padx=6, pady=(0, 8))
-        mgmt_frame.columnconfigure(1, weight=1)
-
-        self.ttk.Label(mgmt_frame, text="System").grid(
-            row=0, column=0, sticky="w", padx=6, pady=4,
-        )
-        self._mainmenu_system_var = self.tk.StringVar()
-        self._mainmenu_system_combo = self.ttk.Combobox(
-            mgmt_frame, textvariable=self._mainmenu_system_var,
-            state="readonly", width=40,
-        )
-        self._mainmenu_system_combo.grid(row=0, column=1, sticky="ew", padx=6, pady=4)
-
-        mgmt_btn_row = self.ttk.Frame(mgmt_frame)
-        mgmt_btn_row.grid(row=1, column=0, columnspan=2, sticky="w", padx=6, pady=(0, 6))
-        for label, sub in (
-            ("Add to main menu", "add"), ("Remove from main menu", "remove"),
-        ):
-            self.ttk.Button(
-                mgmt_btn_row, text=label,
-                command=lambda s=sub: self._run_mainmenu_action(s),
-            ).pack(side="left", padx=2)
-
-        mm_lf.columnconfigure(0, weight=1)
-        mm_lf.rowconfigure(1, weight=1)
-
-        # Defer the XML parse + tree population until the rest of the
-        # GUI has painted. Doing it inline used to delay first-paint by
-        # 1–3 seconds on slow drives.
-        self.root.after_idle(self._mm_refresh)
-
-        self._build_wheel_start_frame(frame)
-
-        # ── Step 2 — Add a new system ────────────────────────────────────────
-        add_frame = self.ttk.LabelFrame(frame, text="Add a new system")
-        add_frame.pack(fill="x", pady=(4, 4))
-        add_row = self.ttk.Frame(add_frame)
-        add_row.pack(fill="x", padx=6, pady=2)
-        self.ttk.Label(add_row, text="System name").pack(side="left")
-        self._systems_name_var = self.tk.StringVar()
-        self.ttk.Entry(
-            add_row, textvariable=self._systems_name_var, width=40,
-        ).pack(side="left", padx=6, fill="x", expand=True)
-
-        flags_row = self.ttk.Frame(add_frame)
-        flags_row.pack(fill="x", padx=6, pady=2)
-        self._systems_no_sys_media_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(
-            flags_row, text="Skip system artwork download",
-            variable=self._systems_no_sys_media_var,
-        ).pack(side="left")
-        self._systems_no_game_media_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(
-            flags_row, text="Skip per-game artwork download",
-            variable=self._systems_no_game_media_var,
-        ).pack(side="left", padx=10)
-        self._add_pc_overwrite_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(
-            flags_row, text="Overwrite existing launcher configs",
-            variable=self._add_pc_overwrite_var,
-        ).pack(side="left", padx=10)
-
-        add_btns = self.ttk.Frame(add_frame)
-        add_btns.pack(anchor="w", padx=6, pady=(4, 6))
-        self.ttk.Button(
-            add_btns, text="Add arcade system",
-            command=lambda: self._run_add_system(False),
-        ).pack(side="left")
-        self.ttk.Button(
-            add_btns, text="Add PC system",
-            command=lambda: self._run_add_system(True),
-        ).pack(side="left", padx=6)
-        # Its own line: beside the buttons, in a row that doesn't fill, the
-        # wrapping label got about one character's width and never showed.
+    def _build_system_settings(self, parent) -> None:
+        fold = self._ovr_fold = Fold(self, parent, "Settings")
+        fold.frame.pack(fill="x")
         self._help_text(
-            add_frame,
-            text="PC System accepts the best game title automatically. To find new installs later, use Games > Add new PC games.",
-        ).pack(fill="x", padx=6, pady=(0, 6))
-
-        # ── Organize a system ────────────────────────────────────────────────
-        # `organize` does two things: (a) writes sort wheels (per-axis
-        # sub-databases under Databases/<sys>/{Genre,Year,...}) so
-        # HyperSpin can show "Sort by …", (b) for systems that need
-        # per-game folders (PS3, multi-disc PS2/Saturn/Dreamcast) plans
-        # ROM restructuring with an undo manifest. Both wait for Apply changes.
-        org_frame = self.ttk.LabelFrame(
-            frame, text="Organize a system",
-        )
-        org_frame.pack(fill="x", pady=(4, 4))
-        self._help_text(
-            org_frame,
-            text="Sort wheels group games by genre, year, letter or manufacturer without moving ROMs. Optional Restructure moves games into folders and creates an undo manifest. With Apply changes off, both only show what they would do.",
-        ).pack(fill="x", padx=6, pady=(2, 4))
-
-        org_row = self.ttk.Frame(org_frame)
-        org_row.pack(fill="x", padx=6, pady=2)
-        self.ttk.Label(org_row, text="System").pack(side="left")
-        self._organize_system_var = self.tk.StringVar()
-        self._organize_system_combo = self.ttk.Combobox(
-            org_row, textvariable=self._organize_system_var,
-            state="readonly", width=24,
-        )
-        self._organize_system_combo.pack(side="left", padx=6)
-        self._organize_no_sort_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(
-            org_row, text="Skip sort wheels",
-            variable=self._organize_no_sort_var,
-        ).pack(side="left", padx=10)
-        self._organize_restructure_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(
-            org_row, text="Restructure ROMs into per-game subfolders",
-            variable=self._organize_restructure_var,
-        ).pack(side="left", padx=10)
-        self._organize_overwrite_sort_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(
-            org_row, text="Overwrite existing sort files",
-            variable=self._organize_overwrite_sort_var,
-        ).pack(side="left", padx=10)
-
-        org_btns = self.ttk.Frame(org_frame)
-        org_btns.pack(anchor="w", padx=6, pady=(4, 6))
-        self.ttk.Button(
-            org_btns, text="Build sort wheels",
-            command=self._run_organize,
-        ).pack(side="left")
-        self.ttk.Button(
-            org_btns, text="Undo latest restructure",
-            command=self._run_organize_undo,
-        ).pack(side="left", padx=6)
-
-        # ── Per-system overrides ─────────────────────────────────────────────
-        # Surfaces `config system set` so users with niche systems
-        # (homebrew consoles, PC libraries, custom MAME variants) can
-        # configure scraper IDs, ROM extensions, layout, and emulator
-        # without crafting an exact CLI invocation. Most cabinet owners
-        # never need this — stock systems Just Work — but for the ~5%
-        # who do, this was previously CLI-only territory.
-        ovr_frame = self.ttk.LabelFrame(frame, text="Per-system overrides")
-        ovr_frame.pack(fill="x", pady=(4, 4))
-        self._help_text(
-            ovr_frame,
-            text="Override scraper IDs, extensions, layout, emulator or ROM path for one system. Blank fields inherit defaults. Show config lists saved values.",
-        ).pack(fill="x", padx=6, pady=(2, 4))
-
-        ovr_top = self.ttk.Frame(ovr_frame)
-        ovr_top.pack(fill="x", padx=6, pady=2)
-        self.ttk.Label(ovr_top, text="System").pack(side="left")
+            fold.body,
+            text="Only for a system that needs something other than the standard. A blank box means the standard. These save when you press Save settings, even with Apply changes off.",
+        ).pack(fill="x")
         self._ovr_system_var = self.tk.StringVar()
-        self._ovr_system_combo = self.ttk.Combobox(
-            ovr_top, textvariable=self._ovr_system_var,
-            state="readonly", width=28,
-        )
-        self._ovr_system_combo.pack(side="left", padx=6)
-        self.ttk.Button(
-            ovr_top, text="Load current values",
-            command=self._load_system_override,
-        ).pack(side="left", padx=10)
-
-        ovr_form = self.ttk.Frame(ovr_frame)
-        ovr_form.pack(fill="x", padx=6, pady=4)
-        # Compact 2-column grid keeps the form scannable.
         self._ovr_ss_id_var = self.tk.StringVar()
         self._ovr_tgdb_id_var = self.tk.StringVar()
         self._ovr_exts_var = self.tk.StringVar()
         self._ovr_layout_var = self.tk.StringVar()
         self._ovr_emulator_var = self.tk.StringVar()
         self._ovr_rom_path_var = self.tk.StringVar()
-        # The system the form was filled for, and what it was filled with.
+        self._ovr_launchbox_var = self.tk.StringVar()
+        self._ovr_libretro_var = self.tk.StringVar()
+        self._ovr_title_emulator_var = self.tk.StringVar()
+        self._ovr_title_var = self.tk.StringVar()
+        # The system the boxes were filled for, and what they were filled with.
         self._ovr_loaded: "tuple[str, dict[str, str]]" = ("", {})
+        # What was typed for other systems and isn't saved yet.
+        self._ovr_drafts: "dict[str, dict[str, str]]" = {}
+        # Each emulator's window title, and the ones typed and not saved yet.
+        self._ovr_titles: "dict[str, str]" = {}
+        self._ovr_title_edits: "dict[str, str]" = {}
+
+        form = self.ttk.Frame(fold.body)
+        form.pack(fill="x")
+        form.columnconfigure(1, weight=2, minsize=self._px(180))
+        form.columnconfigure(3, weight=3, minsize=self._px(140))
+
+        def row(at, label, hint, widget, extra=None):
+            self.ttk.Label(form, text=label).grid(row=at, column=0, sticky="w", padx=(0, 8), pady=2)
+            widget.grid(row=at, column=1, sticky="ew", pady=2, columnspan=1 if extra else 2)
+            if extra is not None:
+                extra.grid(row=at, column=2, sticky="w", padx=(4, 0))
+            note = self._responsive_label(form, text=hint)
+            note.configure(style="Dim.TLabel")
+            note.grid(row=at, column=3, sticky="ew", padx=(10, 0))
+
+        def entry(var):
+            box = self.ttk.Entry(form, textvariable=var, width=20)
+            box.bind("<Return>", lambda _e: self._save_system_override())
+            return box
+
+        row(0, "Emulator", "Its name in RocketLauncher, such as RetroArch.", entry(self._ovr_emulator_var))
+        row(1, "ROM folder", "Only when it isn't the system's folder in your ROM folder.",
+            entry(self._ovr_rom_path_var),
+            self.ttk.Button(form, text="Browse…", command=self._ovr_browse_roms))
+        row(2, "ROM file types", "Such as zip, 7z, iso.", entry(self._ovr_exts_var))
+        row(3, "Folder layout", "How the ROMs are kept on the disk.", self.ttk.Combobox(
+            form, textvariable=self._ovr_layout_var, state="readonly", width=20,
+            values=[name for _layout, name in self._LAYOUT_NAMES]))
+        row(4, "ScreenScraper number", "The system's number at ScreenScraper, for downloads.",
+            entry(self._ovr_ss_id_var))
+        row(5, "TheGamesDB number", "The same at TheGamesDB.", entry(self._ovr_tgdb_id_var))
+        row(6, "Name at LaunchBox", "For artwork downloads. Put a ; between several names.",
+            entry(self._ovr_launchbox_var))
+        row(7, "Name at libretro", "Such as Nintendo - Nintendo DS. Put a ; between several names.",
+            entry(self._ovr_libretro_var))
+        titles = self.ttk.Frame(form)
+        titles.columnconfigure(1, weight=1)
+        self._ovr_title_combo = self.ttk.Combobox(
+            titles, textvariable=self._ovr_title_emulator_var, state="readonly", width=12)
+        self._ovr_title_combo.grid(row=0, column=0, sticky="w")
+        self._ovr_title_combo.bind("<<ComboboxSelected>>", lambda _e: self._ovr_show_title())
+        box = self._ovr_title_entry = self.ttk.Entry(titles, textvariable=self._ovr_title_var, width=10)
+        box.grid(row=0, column=1, sticky="ew", padx=(4, 0))
+        box.bind("<Return>", lambda _e: self._save_system_override())
+        row(8, "Window title of", "What the emulator's window says, when that isn't the emulator's name. "
+            "The Favorites and Recently Played wheels wait for that window.", titles)
+
+        buttons = self.ttk.Frame(fold.body)
+        buttons.pack(anchor="w", pady=(6, 2))
+        self.ttk.Button(buttons, text="Save settings", style="Main.TButton",
+                        command=self._save_system_override).pack(side="left")
+        self.ttk.Button(buttons, text="Undo typing", command=self._ovr_undo).pack(side="left", padx=(6, 0))
+        self.ttk.Button(buttons, text="Clear all settings…", command=self._clear_system_override).pack(
+            side="left", padx=(6, 0))
+
+        self._ovr_filling = False
+        for var in self._ovr_fields().values():
+            var.trace_add("write", lambda *_a: self._ovr_show_state())
+        self._ovr_title_var.trace_add("write", lambda *_a: self._ovr_title_typed())
         self._ovr_system_var.trace_add("write", lambda *_a: self._on_ovr_system_change())
+        self._ovr_show_state()
 
-        rows: list[tuple[str, "tk_mod.StringVar", str]] = [  # noqa: F821
-            ("ScreenScraper ID (int)",   self._ovr_ss_id_var,    ""),
-            ("TheGamesDB ID (int)",      self._ovr_tgdb_id_var,  ""),
-            ("ROM extensions (csv)",     self._ovr_exts_var,
-             "e.g. .ps7,iso  — leading dot optional"),
-            ("Emulator",                 self._ovr_emulator_var,
-             "RocketLauncher emulator name (RetroArch, Daphne, etc.)"),
-            ("ROM folder path",          self._ovr_rom_path_var,
-             "Overrides roms_dir\\<System> for generate-config (e.g. J:\\Games\\3DO)"),
-        ]
-        for r, (label, var, hint) in enumerate(rows):
-            self.ttk.Label(ovr_form, text=label).grid(
-                row=r, column=0, sticky="w", padx=(0, 6), pady=2,
-            )
-            self.ttk.Entry(
-                ovr_form, textvariable=var, width=24,
-            ).grid(row=r, column=1, sticky="w", pady=2)
-            if hint:
-                self.ttk.Label(
-                    ovr_form, text=hint, foreground=_FG_DIMMER,
-                ).grid(row=r, column=2, sticky="w", padx=8, pady=2)
+    def _build_system_folders(self, parent) -> None:
+        # Two parts of `organize`: the wheels HyperSpin's "Sort by …" opens
+        # (Databases/<system>/Genre and so on), and a folder for each game where
+        # the system needs one, which `organize --undo` takes back.
+        fold = self._organize_fold = Fold(
+            self, parent, "Folders and sort wheels",
+            hint="A folder for each game, and wheels by genre, year, letter, and maker.")
+        fold.frame.pack(fill="x")
+        self._organize_system_var = self._ovr_system_var
+        self._responsive_label(
+            fold.body,
+            text="Some systems need a folder for each game, such as PlayStation 3, or PlayStation 2 with several discs.",
+        ).pack(fill="x")
+        row = self.ttk.Frame(fold.body)
+        row.pack(anchor="w", pady=(4, 8))
+        self.ttk.Button(row, text="Move each game into its own folder",
+                        command=self._run_restructure).pack(side="left")
+        self.ttk.Button(row, text="Undo the last move", command=self._run_organize_undo).pack(
+            side="left", padx=(6, 0))
+        self._responsive_label(
+            fold.body,
+            text="Sort wheels let HyperSpin show the games by genre, year, letter, or maker. No ROM is moved.",
+        ).pack(fill="x")
+        row = self.ttk.Frame(fold.body)
+        row.pack(anchor="w", pady=(4, 2))
+        self.ttk.Button(row, text="Build sort wheels", command=self._run_organize).pack(side="left")
+        self._organize_overwrite_sort_var = self.tk.BooleanVar(value=False)
+        self.ttk.Checkbutton(row, text="Replace the ones it has",
+                             variable=self._organize_overwrite_sort_var).pack(side="left", padx=(10, 0))
 
-        # Layout is a closed set; render as a Combobox so users don't
-        # have to memorize the three valid strings.
-        layout_row = len(rows)
-        self.ttk.Label(ovr_form, text="Layout").grid(
-            row=layout_row, column=0, sticky="w", padx=(0, 6), pady=2,
-        )
-        self.ttk.Combobox(
-            ovr_form, textvariable=self._ovr_layout_var,
-            values=["", "per-game-folder", "multi-disc-m3u", "flat"],
-            state="readonly", width=22,
-        ).grid(row=layout_row, column=1, sticky="w", pady=2)
-        self.ttk.Label(
-            ovr_form,
-            text="(blank = inherit default; 'flat' disables a built-in rule)",
-            foreground=_FG_DIMMER,
-        ).grid(row=layout_row, column=2, sticky="w", padx=8, pady=2)
-
-        ovr_btns = self.ttk.Frame(ovr_frame)
-        ovr_btns.pack(anchor="w", padx=6, pady=(4, 6))
-        self.ttk.Button(
-            ovr_btns, text="Save override",
-            command=self._save_system_override,
-        ).pack(side="left")
-        self.ttk.Button(
-            ovr_btns, text="Clear form",
-            command=self._clear_system_override_form,
-        ).pack(side="left", padx=6)
-
-        # ── List existing systems ─────────────────────────────────────────────
-        list_frame = self.ttk.LabelFrame(frame, text="Inspect")
-        list_frame.pack(fill="x", pady=(4, 4))
-        list_btns = self.ttk.Frame(list_frame)
-        list_btns.pack(anchor="w", padx=6, pady=(4, 6))
-        self.ttk.Button(
-            list_btns, text="List systems",
-            command=lambda: self._run_cli("spindoctor", ["systems"]),
-        ).pack(side="left")
-        self.ttk.Button(
-            list_btns, text="Show config — system list",
-            command=lambda: self._run_cli(
-                "spindoctor", ["config", "system", "list"],
-            ),
-        ).pack(side="left", padx=6)
-
-        return frame
-
-    # ── Where wheels start ────────────────────────────────────────────────────
-    # The table reads spindoctor.wheel_start.overview, the reader the CLI's
-    # listing uses, and changes run `spindoctor wheel-start`, so the GUI and
-    # the CLI can't disagree about a wheel.
-
-    #: The Start on choices, in the order shown.
-    _WHEEL_START_CHOICES = (
-        ("first", "First game"),
-        ("last", "Last game it was on"),
-        ("random", "Random game"),
-    )
-
-    def _build_wheel_start_frame(self, parent) -> None:
-        lf = self.ttk.LabelFrame(parent, text="Where wheels start")
-        lf.pack(fill="x", pady=(4, 4))
-        lf.columnconfigure(0, weight=1)
+    def _build_boot_intros(self, parent) -> None:
+        fold = self._boot_intros_fold = Fold(
+            self, parent, "Console start-up logos", on_open=self._refresh_boot_intros_list,
+            hint="The logo a console shows when it is switched on, such as on a PlayStation.")
+        fold.frame.pack(fill="x")
         self._help_text(
-            lf,
-            text="Each wheel opens on its first game, on the game it was on last time, or on a random game (a different letter every time). The table shows what each main-menu wheel's Settings\\<System>.ini asks for. Select wheels (Ctrl or Shift for more), pick Start on, then Set selected wheels, or Set all wheels for every wheel on the main menu. With Apply changes ON, each changed file is backed up and written; OFF shows what would change. Close HyperSpin first.",
-        ).grid(row=0, column=0, sticky="ew", padx=6, pady=(6, 8))
+            fold.body,
+            text="The emulators here can play a console's own start-up logo (Game Boy, PlayStation, Dreamcast…) before each game. Under the list are the ones that can't yet, such as one without the boot ROM or BIOS it needs. Close the emulators first.",
+        ).pack(fill="x")
+        table = self._boot_intros_table = Table(self, fold.body, (
+            ("name", "Emulator", 210, True), ("consoles", "Consoles", 200, True),
+            ("logo", "Logo now", 110), ("games", "Games set apart", 130),
+        ), height=8, selectmode="extended", empty="Reading the emulators' settings…")
+        table.frame.pack(fill="x", pady=(0, 4))
+        self._boot_intros_tree = table.tree
+        self._boot_intros_names: dict[str, str] = {}
+        self._boot_intros_note = self._responsive_label(fold.body, text="")
+        self._boot_intros_note.configure(style="Dim.TLabel")
+        self._boot_intros_note.pack(fill="x", pady=(0, 4))
+        self._boot_intros_games_var = self.tk.BooleanVar(value=False)
+        self.ttk.Checkbutton(
+            fold.body, text="Also change the games that have their own setting",
+            variable=self._boot_intros_games_var,
+        ).pack(anchor="w", pady=(0, 4))
+        buttons = self.ttk.Frame(fold.body)
+        buttons.pack(anchor="w", pady=(0, 2))
+        for i, (text, on, selected) in enumerate((
+                ("Turn on", True, True), ("Turn off", False, True),
+                ("Turn all on", True, False), ("Turn all off", False, False))):
+            self.ttk.Button(
+                buttons, text=text, command=lambda o=on, s=selected: self._boot_intros_set(o, selected=s),
+            ).pack(side="left", padx=(14 if i == 2 else 6 if i else 0, 0))
 
-        tree_frame = self.ttk.Frame(lf)
-        tree_frame.grid(row=1, column=0, sticky="nsew", padx=6, pady=(0, 4))
-        tree_frame.columnconfigure(0, weight=1)
-        tree_frame.rowconfigure(0, weight=1)
-        self._ws_tree = self.ttk.Treeview(
-            tree_frame, columns=("wheel", "start"), show="headings",
-            selectmode="extended", height=10,
-        )
-        self._ws_tree.heading("wheel", text="Wheel", anchor="w")
-        self._ws_tree.heading("start", text="Starts on", anchor="w")
-        self._ws_tree.column("wheel", width=self._px(340), stretch=True, anchor="w")
-        self._ws_tree.column("start", width=self._px(240), stretch=False, anchor="w")
-        self._ws_tree.tag_configure("unset", foreground=_FG_DIMMER)
-        vsb = self._vertical_scrollbar(tree_frame, self._ws_tree)
-        self._ws_tree.grid(row=0, column=0, sticky="nsew")
-        vsb.grid(row=0, column=1, sticky="ns")
-        self._ws_tree.bind("<<TreeviewSelect>>", lambda _e: self._ws_on_select())
+    # ── the system picked in the table ────────────────────────────────────────
 
-        btn_row = self.ttk.Frame(lf)
-        btn_row.grid(row=2, column=0, sticky="ew", padx=6, pady=(2, 4))
-        self.ttk.Label(btn_row, text="Start on").pack(side="left")
-        self._ws_mode_var = self.tk.StringVar()
-        self._ws_mode_picked = False
-        start_on = self.ttk.Combobox(
-            btn_row, textvariable=self._ws_mode_var,
-            values=[label for _mode, label in self._WHEEL_START_CHOICES],
-            state="readonly", width=20,
-        )
-        start_on.pack(side="left", padx=6)
-        start_on.bind("<<ComboboxSelected>>", lambda _e: setattr(self, "_ws_mode_picked", True))
-        self.ttk.Button(
-            btn_row, text="Set selected wheels",
-            command=lambda: self._ws_apply(all_wheels=False),
-        ).pack(side="left", padx=(6, 0))
-        self.ttk.Button(
-            btn_row, text="Set all wheels",
-            command=lambda: self._ws_apply(all_wheels=True),
-        ).pack(side="left", padx=(6, 0))
-        self.ttk.Separator(btn_row, orient="vertical").pack(
-            side="left", fill="y", padx=10,
-        )
-        self.ttk.Button(btn_row, text="Refresh", command=self._ws_refresh).pack(side="left")
+    def _systems_shown(self) -> None:
+        """Read again what other pages and programs change. What isn't saved stays."""
+        self._mm_read()
+        self._ws_refresh()
+        if not self._ovr_edited():
+            self._load_system_override()
+        if self._boot_intros_shown_for is not None:     # its fold was opened before
+            self._refresh_boot_intros_list()
 
-        self._ws_summary_var = self.tk.StringVar()
-        self.ttk.Label(
-            lf, textvariable=self._ws_summary_var, foreground=_FG_DIMMER,
-        ).grid(row=3, column=0, sticky="w", padx=6, pady=(0, 6))
-        self._ws_rows: list = []
-        self._ws_problem = ""
-        self._ws_reads = 0
-        # Read after first paint, like the main menu table above.
-        self.root.after_idle(self._ws_refresh)
+    def _systems_row_picked(self) -> None:
+        """Name the buttons for the picked rows, and work with a picked system once
+        the arrow keys rest on it."""
+        picked = self._mm_picked()
+        on_menu = [name for name in picked if self._mm_entry(name) is not None]
+        hidden = bool(on_menu) and not self._mm_visible(self._mm_entry(on_menu[0]))
+        self._mm_hide_btn.configure(text="Show" if hidden else "Hide")
+        self._mm_on_menu_btn.configure(text="Put on menu" if picked and not on_menu else "Take off menu")
+        if self._systems_pick_job is not None:
+            self.root.after_cancel(self._systems_pick_job)
+            self._systems_pick_job = None
+        if len(picked) == 1 and picked[0].lower() != self._ovr_system_var.get().lower():
+            self._systems_pick_job = self.root.after(300, self._use_picked_system, picked[0])
+
+    def _use_picked_system(self, name: str) -> None:
+        self._systems_pick_job = None
+        known = {system.lower(): system for system in getattr(self, "_system_scan", ((), ()))[0]}
+        if name.lower() in known:
+            self._current_system_var.set(known[name.lower()])
+            self._push_current_system()
+        else:       # a menu entry with no folders, such as Search: only this page can use it
+            self._ovr_system_var.set(name)
+
+    def _follow_sidebar_system(self) -> None:
+        """Pick the sidebar's system in the table too."""
+        if self._systems_pick_job is not None:
+            self.root.after_cancel(self._systems_pick_job)
+            self._systems_pick_job = None
+        system = self._ovr_system_var.get()
+        if [name.lower() for name in self._mm_picked()] != [system.lower()]:
+            self._mm_pick_rows([system])
+
+    def _mm_picked(self) -> "list[str]":
+        """The systems of the picked rows, from the top."""
+        picked = set(self._mm_tree.selection())
+        return [name for iid, name in self._mm_shown.items() if iid in picked]
+
+    def _mm_pick_rows(self, names, *, see: bool = True) -> None:
+        wanted = {name.lower() for name in names}
+        rows = [iid for iid, name in self._mm_shown.items() if name.lower() in wanted]
+        self._mm_tree.selection_set(rows)
+        if rows:
+            self._mm_tree.focus(rows[0])
+            if see:
+                self._mm_tree.see(rows[0])
+
+    def _mm_pick_all(self) -> None:
+        self._mm_tree.selection_set([iid for iid in self._mm_shown if iid.isdigit()])
+
+    # ── where wheels start ────────────────────────────────────────────────────
+    # Read with spindoctor.wheel_start.overview, the reader of the CLI's listing,
+    # and changed with `spindoctor wheel-start`.
 
     @staticmethod
     def _ws_read(cfg) -> "tuple[list, str]":
@@ -12265,22 +11896,17 @@ class _SpinDoctorGUI:
             return [], "Set the HyperSpin folder in Setup first."
         try:
             return _ws.overview(cfg), ""
-        except Exception as exc:  # noqa: BLE001 — shown under the table
+        except Exception as exc:  # noqa: BLE001 — shown beside the table
             return [], f"Can't read the main menu: {exc}"
 
     def _ws_refresh(self, found=None) -> None:
-        """Show where each main-menu wheel starts, keeping the selection.
+        """Show where each main-menu wheel starts.
 
         *found* is what :meth:`_ws_read` returned; without it, it is read off
         the Tk thread and shown when it is there.
         """
-        from . import wheel_start as _ws
-
-        self._ws_reads = read = self._ws_reads + 1
+        self._ws_reads = read = getattr(self, "_ws_reads", 0) + 1
         if found is None:
-            if not self._ws_rows:
-                self._ws_summary_var.set("Reading where the wheels start…")
-
             def show(result) -> None:
                 if self._ws_reads == read:  # else a newer one is shown or on its way
                     self._ws_refresh(result)
@@ -12288,103 +11914,66 @@ class _SpinDoctorGUI:
             self._run_background(lambda: self._ws_read(load_config()), show,
                                  lambda exc: show(([], f"Can't read the main menu: {exc}")))
             return
-        rows, problem = found
-        tree = self._ws_tree
-        keep = {self._ws_rows[int(i)].name.lower() for i in tree.selection()
-                if int(i) < len(self._ws_rows)}
-        tree.delete(*tree.get_children())
-        self._ws_rows, self._ws_problem = rows, problem
-        if problem:
-            self._ws_summary_var.set(problem)
+        self._ws_rows, self._ws_problem = found
+        if self._ws_rows:
+            modes = {row.name.lower(): row.mode for row in self._ws_rows}
+            self._ws_pending = {key: mode for key, mode in self._ws_pending.items()
+                                if modes.get(key, mode) != mode}
+        self._mm_repopulate_tree()
+
+    def _ws_choose(self, mode: str) -> None:
+        """Have the picked wheels start on *mode*, once the changes are saved."""
+        picked = self._mm_picked()
+        if not picked:
+            self._flash_validation("Pick one or more systems in the list first.")
             return
-        for i, row in enumerate(rows):
-            if row.path is None:
-                text, tags = "no settings file", ("unset",)
-            elif row.mode is None:
-                text, tags = f"can't read: {row.error}", ("unset",)
+        rows = {row.name.lower(): row for row in self._ws_rows}
+        left = []
+        for name in picked:
+            row = rows.get(name.lower())
+            if row is None or row.path is None:
+                left.append(name)
+            elif row.mode == mode:
+                self._ws_pending.pop(name.lower(), None)
             else:
-                text, tags = _ws.DESCRIPTIONS[row.mode], ()
-            tree.insert("", "end", iid=str(i), values=(row.name, text), tags=tags)
-            if row.name.lower() in keep:
-                tree.selection_add(str(i))
-        self._ws_on_select()
+                self._ws_pending[name.lower()] = mode
+        self._mm_repopulate_tree()
+        if left:
+            self._flash_validation(
+                f"Where {_listed(left)} {'starts' if len(left) == 1 else 'start'} can't be set: it has to be on "
+                "the menu, with a settings file in HyperSpin's Settings folder.")
 
-    def _ws_selected(self) -> list:
-        return [self._ws_rows[int(i)] for i in self._ws_tree.selection()
-                if int(i) < len(self._ws_rows)]
+    def _ws_steps(self) -> "list[tuple[str, list[str]]]":
+        """Each start that isn't saved yet, with the wheels that get it."""
+        names = {row.name.lower(): row.name for row in self._ws_rows}
+        found = []
+        for mode, _label in self._WHEEL_START_CHOICES:
+            wheels = [names[key] for key, wanted in self._ws_pending.items() if wanted == mode and key in names]
+            if wheels:
+                found.append((mode, wheels))
+        return found
 
-    def _ws_on_select(self) -> None:
-        """Show the selected wheels' setting in Start on when they share one and
-        nothing was picked there, and the counts under the table."""
-        picked = self._ws_selected()
-        labels = dict(self._WHEEL_START_CHOICES)
-        modes = {r.mode for r in picked if r.mode is not None}
-        names = {r.name for r in picked}
-        # The table is also redrawn with the same wheels selected: a choice
-        # made for them and not applied yet stays.
-        if names != getattr(self, "_ws_mode_for", None):
-            self._ws_mode_for = names
-            if len(modes) == 1 and next(iter(modes)) in labels and not self._ws_mode_picked:
-                self._ws_mode_var.set(labels[next(iter(modes))])
-        counts: dict = {}
-        for row in self._ws_rows:
-            key = row.mode or "none"
-            counts[key] = counts.get(key, 0) + 1
-        names = (("first", "first game"), ("last", "last game"), ("random", "random"),
-                 ("both", "both on"), ("none", "no settings file"))
-        text = f"{len(self._ws_rows)} wheels on the main menu: " + ", ".join(
-            f"{counts[key]} {name}" for key, name in names if key in counts)
-        if picked:
-            text += f". {len(picked)} selected."
-        self._ws_summary_var.set(text if self._ws_rows else "No wheels on the main menu.")
+    def _ws_save(self) -> None:
+        """Run `spindoctor wheel-start --set` for every start that isn't saved yet."""
+        steps = self._ws_steps()
+        applied = self._global_apply_var.get()
 
-    def _ws_apply(self, all_wheels: bool) -> None:
-        """Run `spindoctor wheel-start --set` for the selected wheels, or all."""
-        from . import wheel_start as _ws
-
-        mode = {label: m for m, label in self._WHEEL_START_CHOICES}.get(self._ws_mode_var.get())
-        if mode is None:
-            self._flash_validation("Pick where the wheels start (Start on) first.")
-            return
-        args = ["wheel-start"]
-        if all_wheels:
-            args.append("--all")
-            target = "every wheel on the main menu"
-        else:
-            picked = self._ws_selected()
-            names = [r.name for r in picked if r.path is not None]
-            if picked and not names:
-                self._flash_validation(
-                    f"No settings file in HyperSpin's Settings folder for {_listed([r.name for r in picked])}, "
-                    "so there is nothing to change.")
-                return
-            if not names:
-                self._flash_validation(
-                    "Select one or more wheels in the table first, or use Set all wheels.")
-                return
-            for name in names:
-                args += ["-s", name]
-            target = names[0] if len(names) == 1 else f"{len(names)} wheels"
-        args += ["--set", mode]
-        if self._global_apply_var.get():
-            if not self.messagebox.askyesno(
-                "Change where wheels start",
-                f"Set {target} to start on {_ws.DESCRIPTIONS[mode]}?\n\n"
-                "Each changed Settings\\<System>.ini is backed up first. "
-                "Close HyperSpin first: nothing is changed while it runs.",
-            ):
-                return
-            args.append("--apply")
-
-        def finished(rc: int) -> None:
-            if rc == 0 and "--apply" in args:
-                self._ws_mode_picked = False
+        def done(worked: int) -> None:
+            if applied:
+                for mode, wheels in steps[:worked]:
+                    for name in wheels:
+                        if self._ws_pending.get(name.lower()) == mode:
+                            del self._ws_pending[name.lower()]
             self._ws_refresh()
 
-        self._run_cli("spindoctor", args, on_complete=finished)
+        self._run_steps([
+            (_listed(wheels), ["wheel-start", *(part for name in wheels for part in ("-s", name)), "--set", mode]
+             + (["--apply"] if applied else [])) for mode, wheels in steps], "Where the wheels start is done.", after=done)
+
+    # ── settings of one system ────────────────────────────────────────────────
 
     def _ovr_fields(self) -> "dict[str, tk_mod.StringVar]":  # noqa: F821
-        """Each ``config system set`` option the override form fills in."""
+        """Each ``config system set`` option the settings fill in."""
         return {
             "--screenscraper-id": self._ovr_ss_id_var,
             "--thegamesdb-id": self._ovr_tgdb_id_var,
@@ -12392,42 +11981,83 @@ class _SpinDoctorGUI:
             "--layout": self._ovr_layout_var,
             "--emulator": self._ovr_emulator_var,
             "--rom-path": self._ovr_rom_path_var,
+            "--launchbox-platform": self._ovr_launchbox_var,
+            "--libretro-system": self._ovr_libretro_var,
         }
 
     def _ovr_values(self) -> "dict[str, str]":
-        return {option: var.get().strip() for option, var in self._ovr_fields().items()}
+        layouts = {name: layout for layout, name in self._LAYOUT_NAMES}
+        values = {option: var.get().strip() for option, var in self._ovr_fields().items()}
+        values["--layout"] = layouts.get(values["--layout"], values["--layout"])
+        return values
+
+    def _ovr_show(self, values: "dict[str, str]") -> None:
+        """Put *values* (option: value) in their boxes."""
+        layouts = dict(self._LAYOUT_NAMES)
+        fields = self._ovr_fields()
+        self._ovr_filling = True
+        try:
+            for option, value in values.items():
+                fields[option].set(layouts.get(value, value) if option == "--layout" else value)
+        finally:
+            self._ovr_filling = False
+        self._ovr_show_state()
 
     def _ovr_edited(self) -> "dict[str, str]":
-        """The form's values that differ from what it was filled with."""
+        """The values that differ from what the boxes were filled with."""
         _system, filled = self._ovr_loaded
         return {option: value for option, value in self._ovr_values().items()
                 if value != filled.get(option, "")}
 
+    def _ovr_unsaved(self) -> "list[str]":
+        """The systems with settings that aren't saved yet."""
+        systems = set(self._ovr_drafts)
+        if self._ovr_loaded[0] and self._ovr_edited():
+            systems.add(self._ovr_loaded[0])
+        return sorted(systems, key=str.lower)
+
+    def _ovr_show_state(self) -> None:
+        if self._ovr_filling:
+            return
+        system = self._ovr_loaded[0]
+        self._ovr_fold.set_title(f"Settings for {system}" if system else "Settings")
+        self._organize_title()
+        unsaved = self._ovr_unsaved()
+        if unsaved or self._ovr_title_edits:
+            parts = ([f"the settings of {_listed(unsaved)}"] if unsaved else []) + (
+                [f"the window title of {_listed(sorted(self._ovr_title_edits))}"] if self._ovr_title_edits else [])
+            self._ovr_fold.set_hint(f"Not saved yet: {_listed(parts)}.", attention=True)
+        else:
+            self._ovr_fold.set_hint("Emulator, ROM folder, file types, folder layout, and names for downloads.")
+
+    def _organize_title(self) -> None:
+        fold, system = getattr(self, "_organize_fold", None), self._ovr_loaded[0]
+        if fold is not None:
+            fold.set_title(f"Folders and sort wheels for {system}" if system else "Folders and sort wheels")
+
     def _on_ovr_system_change(self) -> None:
-        """Fill the form for the newly picked system, so Save can't write another system's values to it."""
+        """Fill the settings for the newly picked system, so Save can't write another
+        system's values to it. What was typed for the last one is kept for it."""
         sys_ = self._ovr_system_var.get().strip()
         if sys_.endswith(_NOT_IN_WHEEL_SUFFIX):
             sys_ = sys_[:-len(_NOT_IN_WHEEL_SUFFIX)]
         previous = self._ovr_loaded[0]
         if not sys_ or sys_ == previous:
             return
-        dropped = bool(self._ovr_edited())
+        edited = self._ovr_edited()
+        if previous and edited:
+            self._ovr_drafts[previous] = edited
+            self._flash_status(f"What you typed for {previous} isn't saved. It is kept until you pick {previous} "
+                               "again.", revert_after_ms=15000)
         self._load_system_override()
-        if dropped:
-            of = f" for {previous}" if previous else ""
-            self._flash_status(
-                f"The override form now shows {sys_}. Your unsaved changes{of} were dropped.",
-                revert_after_ms=15000,
-            )
 
     def _load_system_override(self) -> None:
-        """Populate the override form from the saved overrides for
-        the currently-picked system."""
+        """Fill the settings with what is saved for the picked system, and with
+        what was typed for it before."""
         sys_ = self._ovr_system_var.get().strip()
         if sys_.endswith(_NOT_IN_WHEEL_SUFFIX):
             sys_ = sys_[:-len(_NOT_IN_WHEEL_SUFFIX)]
         if not sys_:
-            self._flash_validation("Choose a system from the dropdown first.")
             return
         try:
             from .config import get_system_overrides, reset_override_cache
@@ -12438,44 +12068,90 @@ class _SpinDoctorGUI:
                 "override load", "Could not load overrides", str(exc),
             )
             current = {}
-        # Numeric IDs render as strings in the entry; blank if absent.
-        ss = current.get("screenscraper_id")
-        self._ovr_ss_id_var.set("" if ss is None else str(ss))
-        tg = current.get("thegamesdb_id")
-        self._ovr_tgdb_id_var.set("" if tg is None else str(tg))
-        exts = current.get("rom_extensions") or []
-        # Strip leading dots when displaying — the CLI accepts both
-        # with and without; the form-builder reads them back the same.
-        self._ovr_exts_var.set(",".join(
-            e.lstrip(".") for e in exts
-        ))
-        self._ovr_layout_var.set(current.get("layout") or "")
-        self._ovr_emulator_var.set(current.get("emulator") or "")
-        self._ovr_rom_path_var.set(current.get("rom_path") or "")
-        self._ovr_loaded = (sys_, self._ovr_values())
-        if not current:
-            self._set_status(
-                f"No override saved for '{sys_}' yet — fill the form "
-                "and click Save."
-            )
 
-    def _clear_system_override_form(self) -> None:
-        for var in self._ovr_fields().values():
-            var.set("")
-        if self._ovr_edited():
-            self._flash_status(
-                f"Form cleared. Save override now removes the values saved for {self._ovr_loaded[0]}.")
+        def text(key: str) -> str:
+            value = current.get(key)
+            if isinstance(value, (list, tuple)):
+                return "; ".join(str(part) for part in value)
+            return "" if value is None else str(value)
+
+        self._ovr_loaded = (sys_, {})
+        self._ovr_show({
+            "--screenscraper-id": text("screenscraper_id"),
+            "--thegamesdb-id": text("thegamesdb_id"),
+            "--rom-extensions": ",".join(e.lstrip(".") for e in current.get("rom_extensions") or []),
+            "--layout": text("layout"),
+            "--emulator": text("emulator"),
+            "--rom-path": text("rom_path"),
+            "--launchbox-platform": text("launchbox_platform"),
+            "--libretro-system": text("libretro_system"),
+        })
+        self._ovr_loaded = (sys_, self._ovr_values())
+        self._ovr_show(self._ovr_drafts.pop(sys_, {}))
+        self._ovr_read_titles(sys_)
+
+    def _ovr_read_titles(self, system: str) -> None:
+        """Offer the emulators *system* uses, each with its window title."""
+        def read():
+            from .rocketlauncher import EMULATOR_WINDOW_TITLES
+
+            cfg = load_config()
+            setup = PcSetup(system, cfg)
+            used = [setup.emulator(""), *(emulator for emulator, _system in setup.overrides.values()),
+                    (cfg.system_overrides.get(system) or {}).get("emulator") or ""]
+            return ([name for name in dict.fromkeys(used) if name],
+                    {**EMULATOR_WINDOW_TITLES, **cfg.emulator_window_titles}, set(cfg.emulator_window_titles))
+
+        def show(found) -> None:
+            if self._ovr_loaded[0] != system:
+                return
+            emulators, self._ovr_titles, self._ovr_own_titles = found
+            self._ovr_title_combo["values"] = emulators
+            if self._ovr_title_emulator_var.get() not in emulators:
+                self._ovr_title_emulator_var.set(emulators[0] if emulators else "")
+            self._ovr_show_title()
+
+        self._run_background(read, show, lambda _exc: show(([], {}, set())))
+
+    def _ovr_show_title(self) -> None:
+        emulator = self._ovr_title_emulator_var.get()
+        self._ovr_title_entry.configure(state="normal" if emulator else "disabled")
+        self._ovr_title_var.set(self._ovr_title_edits.get(emulator, self._ovr_titles.get(emulator, "")))
+
+    def _ovr_title_typed(self) -> None:
+        emulator, title = self._ovr_title_emulator_var.get(), self._ovr_title_var.get().strip()
+        if emulator and title != self._ovr_titles.get(emulator, ""):
+            self._ovr_title_edits[emulator] = title
+        else:
+            self._ovr_title_edits.pop(emulator, None)
+        self._ovr_show_state()
+
+    def _ovr_browse_roms(self) -> None:
+        folder = self._ovr_rom_path_var.get().strip()
+        path = self.filedialog.askdirectory(
+            title="Pick the ROM folder", initialdir=folder if folder and Path(folder).is_dir() else load_config().roms_dir)
+        if path:
+            self._ovr_rom_path_var.set(str(Path(path)))
+
+    def _ovr_undo(self) -> None:
+        """Put back what is saved for the picked system."""
+        if not self._ovr_edited() and not self._ovr_title_edits:
+            self._flash_status("Nothing was typed that isn't saved.")
+            return
+        self._ovr_title_edits.clear()
+        self._load_system_override()
 
     def _save_system_override(self) -> None:
-        """Build a `config system set` argv from the form and run it.
+        """Run `config system set` with what was changed for the picked system, then
+        `emulator-title` for its emulators' window titles.
 
-        Only the fields that differ from what the form was filled with are
+        Only the fields that differ from what the boxes were filled with are
         sent: one left alone may have been changed by a command since. A
-        field that was blanked is sent blank, which removes that override.
+        field that was blanked is sent blank, which removes that setting.
         """
         sys_ = self._ovr_system_var.get().strip()
         if not sys_:
-            self._flash_validation("Choose a system from the dropdown first.")
+            self._flash_validation("Pick a system in the list first.")
             return
         edited = self._ovr_edited()
         for option, name in (("--screenscraper-id", "ScreenScraper"), ("--thegamesdb-id", "TheGamesDB")):
@@ -12484,45 +12160,96 @@ class _SpinDoctorGUI:
                 try:
                     int(value)
                 except ValueError:
-                    self._flash_validation(
-                        f"Invalid {name} ID — must be an integer; got {value!r}."
-                    )
+                    self._flash_validation(f"The {name} number has to be a whole number, not {value!r}.")
                     return
-        if not edited:
+        titles = dict(self._ovr_title_edits)
+        if not edited and not titles:
             self._flash_validation("Nothing to save: no field was changed.")
             return
         saved = self._ovr_values()
+        options = []
+        for option, value in edited.items():
+            several = option in ("--launchbox-platform", "--libretro-system")
+            for part in ([name.strip() for name in value.split(";") if name.strip()] if several else []) or [value]:
+                options += [option, part]
+        steps = [(sys_, _with_names(["config", "system", "set"], [sys_], options))] if edited else []
+        for emulator, title in titles.items():
+            if title:
+                steps.append((emulator, _with_names(["emulator-title", "set"], [emulator, title])))
+            elif emulator in self._ovr_own_titles:
+                steps.append((emulator, _with_names(["emulator-title", "remove"], [emulator])))
+        if not steps:       # a built-in title was blanked: there is nothing of yours to remove
+            self._ovr_title_edits.clear()
+            self._ovr_show_title()
+            self._flash_validation(f"SpinDoctor's own title for {_listed(sorted(titles))} can't be removed. "
+                                   "Type another one to use that.")
+            return
 
-        def _on_saved(rc: int) -> None:
-            if rc == 0 and self._ovr_loaded[0] == sys_:
+        def done(worked: int) -> None:
+            if edited and worked and self._ovr_loaded[0] == sys_:
                 self._ovr_loaded = (sys_, saved)
+            elif edited and worked:
+                self._ovr_drafts.pop(sys_, None)
+            if titles and worked == len(steps):
+                for emulator, title in titles.items():
+                    if self._ovr_title_edits.get(emulator) == title:
+                        del self._ovr_title_edits[emulator]
+                self._ovr_read_titles(self._ovr_loaded[0])
+            self._ovr_show_state()
 
-        self._run_cli(
-            "spindoctor",
-            _with_names(["config", "system", "set"], [sys_], [part for pair in edited.items() for part in pair]),
-            on_complete=_on_saved,
-        )
+        self._run_steps(steps, f"The settings for {sys_} are done.", after=done)
+
+    def _clear_system_override(self) -> None:
+        """Run `config system clear` for the picked system."""
+        sys_ = self._ovr_loaded[0]
+        if not sys_:
+            self._flash_validation("Pick a system in the list first.")
+            return
+        if not any(self._ovr_loaded[1].values()):
+            self._flash_validation(f"No settings are saved for {sys_}, so there is nothing to clear.")
+            return
+        if not self.messagebox.askyesno(
+            "Clear all settings?",
+            f"Remove every setting saved for {sys_}: its emulator, ROM folder, file types, folder layout, numbers, "
+            "and names at LaunchBox and libretro? The standard ones are used again. "
+            "The window titles of its emulators stay.\n\n"
+            "This happens right away, even with Apply changes off.",
+        ):
+            return
+
+        def done(rc: int) -> None:
+            if rc != 0:
+                return
+            self._ovr_drafts.pop(sys_, None)
+            if self._ovr_loaded[0] == sys_:
+                self._load_system_override()
+
+        self._run_cli("spindoctor", _with_names(["config", "system", "clear"], [sys_]), on_complete=done)
+
+    # ── folders and sort wheels ───────────────────────────────────────────────
 
     def _run_organize(self) -> None:
         sys_ = self._organize_system_var.get().strip()
         if not sys_:
-            self._flash_validation("Pick a system from the dropdown.")
+            self._flash_validation("Pick a system in the list first.")
             return
-        args = []
-        if self._organize_no_sort_var.get():
-            args.append("--no-sort")
-        if self._organize_overwrite_sort_var.get():
-            args.append("--overwrite-sort")
-        if self._organize_restructure_var.get():
-            args.append("--restructure")
         # Sort wheels wait for Apply changes too: they used to be written with
         # it off, under a banner saying that nothing was written.
+        self._run_cli("spindoctor", _with_names(
+            ["organize"], [sys_], ["--overwrite-sort"] * bool(self._organize_overwrite_sort_var.get())
+            + ["--apply"] * bool(self._global_apply_var.get())))
+
+    def _run_restructure(self) -> None:
+        sys_ = self._organize_system_var.get().strip()
+        if not sys_:
+            self._flash_validation("Pick a system in the list first.")
+            return
+        args = ["--no-sort", "--restructure"]
         if self._global_apply_var.get():
-            if self._organize_restructure_var.get() and not self.messagebox.askyesno(
+            if not self.messagebox.askyesno(
                 "Move ROM files?",
-                f"Restructure is ticked: it moves the ROM files of '{sys_}' into folders of "
-                "their own. Undo latest restructure moves them back.\n\n"
-                "To only build the sort wheels, choose No and untick Restructure.",
+                f"This moves the ROM files of '{sys_}' into a folder for each game. "
+                "Undo the last move puts them back.\n\nContinue?",
             ):
                 return
             args.append("--apply")
@@ -12531,17 +12258,197 @@ class _SpinDoctorGUI:
     def _run_organize_undo(self) -> None:
         sys_ = self._organize_system_var.get().strip()
         if not sys_:
-            self._flash_validation(
-                "Pick the system whose restructure you want to undo."
-            )
+            self._flash_validation("Pick the system whose ROMs were moved.")
             return
         if not self.messagebox.askyesno(
-            "Undo restructure?",
-            f"Move the ROM files of '{sys_}' back to where they were before the latest restructure?\n\n"
+            "Undo the last move?",
+            f"Move the ROM files of '{sys_}' back to where they were before they were last put into folders?\n\n"
             "This happens right away, even with Apply changes off: undo has no preview.",
         ):
             return
         self._run_cli("spindoctor", _with_names(["organize"], [sys_], ["--undo"]))
+
+    # ── console start-up logos ────────────────────────────────────────────────
+
+    def _refresh_boot_intros_list(self) -> None:
+        from .boot_intros import survey
+
+        cfg = load_config()
+        self._boot_intros_shown_for = (cfg.rocketlauncher_dir, cfg.emulators_dir)
+        request = self._boot_intros_request = getattr(self, "_boot_intros_request", 0) + 1
+        table, note = self._boot_intros_table, self._boot_intros_note
+
+        def done(found):
+            if request != self._boot_intros_request:
+                return
+            picked = {self._boot_intros_names.get(iid) for iid in table.tree.selection()}
+            if isinstance(found, Exception):  # a broken settings file must not break the page
+                self._boot_intros_names = {}
+                table.fill([])
+                table.set_empty(f"Could not read emulator settings: {found}")
+                note.configure(text="")
+                return
+            # What can be switched now. A logo that is on without its file counts:
+            # turning it off is what lets those games start again.
+            shown = [t for t in found.targets if t.switchable or (not t.problem and t.state is not False)]
+            rows, apart = [], []
+            # The label is what 'boot-intros on/off' picks this row alone by.
+            self._boot_intros_names = {str(i): t.label for i, t in enumerate(shown)}
+            for i, t in enumerate(shown):
+                logo = {True: "On", False: "Off", None: "Mixed"}[t.state]
+                if t.waits_for:
+                    logo += ", file missing"
+                off, on = t.games_off_on()
+                rows.append((str(i), (t.label, t.setting.consoles, logo, ", ".join(
+                    f"{len(paths)} {state}" for paths, state in ((on, "on"), (off, "off")) if paths))))
+                own, state = (off, "off") if t.state else (on, "on")
+                if own:
+                    names = [path.stem for path in own[:5]] + ([f"{len(own) - 5} more"] if len(own) > 5 else [])
+                    apart.append(f"{t.label}: {_listed(names)} {'has' if len(own) == 1 else 'have'} the logo {state}, "
+                                 "set for the game itself.")
+            table.fill(rows)
+            table.set_empty("No emulator here can turn its start-up logo on and off.")
+            table.tree.selection_set([iid for iid, label in self._boot_intros_names.items() if label in picked])
+            waiting = [f"{t.label}: {t.waits_for}." for t in found.targets if t.waits_for]
+            note.configure(text="\n".join(
+                apart + (["Can't turn the logo on yet. " + " ".join(waiting)] if waiting else [])))
+
+        self._run_background(lambda: survey(cfg), done, done)
+
+    def _boot_intros_set(self, turn_on: bool, *, selected: bool) -> None:
+        args = ["boot-intros", "on" if turn_on else "off"]
+        rows = self._boot_intros_tree.selection() if selected else list(self._boot_intros_names)
+        names = [self._boot_intros_names[i] for i in rows if i in self._boot_intros_names]
+        if not names:
+            self._flash_validation("Pick one or more emulators in the list first." if selected
+                                   else "No emulator here can turn its start-up logo on and off.")
+            return
+        # "All" means the rows listed, never an emulator still missing its file.
+        args += names
+        if self._boot_intros_games_var.get():
+            args.append("--game-files")
+        if self._global_apply_var.get():
+            args.append("--apply")
+        self._run_cli(
+            "spindoctor", args,
+            on_complete=lambda _rc: self._refresh_boot_intros_list(),
+        )
+
+    # ── new system ────────────────────────────────────────────────────────────
+
+    def _open_new_system(self) -> None:
+        """The window that adds a system, and then says what is left to do."""
+        win = getattr(self, "_new_system_win", None)
+        if win is not None and win.winfo_exists():
+            win.lift()
+            win.focus_force()
+            return
+        win = self._new_system_win = self.tk.Toplevel(self.root)
+        win.title("New system")
+        win.transient(self.root)
+        self._fit_geometry(win, 620, 440)
+        buttons = self.ttk.Frame(win, padding=(12, 8))
+        buttons.pack(side="bottom", fill="x")
+        body = self.ttk.Frame(win, padding=12)
+        body.pack(fill="both", expand=True)
+
+        row = self.ttk.Frame(body)
+        row.pack(fill="x")
+        self.ttk.Label(row, text="System name").pack(side="left")
+        self._systems_name_var = self.tk.StringVar(master=win)
+        name = self.ttk.Entry(row, textvariable=self._systems_name_var)
+        name.pack(side="left", fill="x", expand=True, padx=(8, 0))
+        name.bind("<Return>", lambda _e: self._run_add_system())
+        name.focus_set()
+        self._responsive_label(
+            body, text="Use the name HyperSpin artwork packs use, such as Sega Saturn or PC Games.",
+        ).pack(fill="x", pady=(2, 8))
+
+        self._new_system_pc_var = self.tk.BooleanVar(master=win, value=False)
+        self._add_pc_overwrite_var = self.tk.BooleanVar(master=win, value=False)
+        overwrite = self.ttk.Checkbutton(
+            body, text="Set the program again in the launch files it has, after a backup",
+            variable=self._add_pc_overwrite_var)
+
+        def kind() -> None:
+            overwrite.configure(state="normal" if self._new_system_pc_var.get() else "disabled")
+
+        for text, pc in (("Games that an emulator plays (ROMs)", False), ("PC games and programs", True)):
+            self.ttk.Radiobutton(body, text=text, variable=self._new_system_pc_var, value=pc,
+                                 command=kind).pack(anchor="w")
+        self._systems_sys_media_var = self.tk.BooleanVar(master=win, value=True)
+        self.ttk.Checkbutton(body, text="Download the system's artwork",
+                             variable=self._systems_sys_media_var).pack(anchor="w", pady=(8, 0))
+        self._systems_game_media_var = self.tk.BooleanVar(master=win, value=True)
+        self.ttk.Checkbutton(body, text="Download artwork for its games",
+                             variable=self._systems_game_media_var).pack(anchor="w")
+        overwrite.pack(anchor="w")
+        kind()
+        self._new_system_note = self._responsive_label(body, text="")
+        self._new_system_note.pack(fill="x", pady=(10, 0))
+
+        self.ttk.Button(buttons, text="Add system", style="Main.TButton",
+                        command=self._run_add_system).pack(side="left")
+        self.ttk.Button(buttons, text="Close", command=win.destroy).pack(side="right")
+        self._new_system_next = self.ttk.Button(
+            buttons, text="Open Metadata & Media", command=lambda: self._select_page("Metadata & Media"))
+
+    def _run_add_system(self) -> None:
+        name, pc = self._systems_name_var.get().strip(), self._new_system_pc_var.get()
+        if not name:
+            self._flash_validation("Type a system name first, such as Sega Saturn or PC Games.")
+            self._new_system_note.configure(text="Type a system name first.", style="Warn.TLabel")
+            return
+        args = []
+        if not self._systems_sys_media_var.get():
+            args.append("--no-system-media")
+        if not self._systems_game_media_var.get():
+            args.append("--no-game-media")
+        if pc:
+            # The title review asks about each game on stdin, which a window
+            # hasn't got: take the titles it proposes.
+            args.append("--no-interactive")
+            if self._add_pc_overwrite_var.get():
+                args.append("--overwrite-pclauncher")
+        applied = bool(self._global_apply_var.get())
+        if applied:
+            args.append("--apply")
+        note, following = self._new_system_note, self._new_system_next
+
+        def done(rc: int) -> None:
+            if not note.winfo_exists():
+                return
+            text, state = self._new_system_outcome(name, pc, applied, rc)
+            note.configure(text=text, style=state)
+            if applied and rc == 0 and not pc and not following.winfo_manager():
+                following.pack(side="left", padx=(6, 0))
+
+        note.configure(text=f"Adding {name}…" if applied else f"Looking at what adding {name} would do…",
+                       style="Dim.TLabel")
+        if self._run_cli("spindoctor", _with_names(["add-pc-system" if pc else "add-system"], [name], args),
+                         on_complete=done) is False:
+            note.configure(text="Another command is still running. Try again when it is done.", style="Warn.TLabel")
+
+    @staticmethod
+    def _new_system_outcome(name: str, pc: bool, applied: bool, rc: int) -> "tuple[str, str]":
+        """What the New system window says once the command is done, and its style."""
+        if rc != 0:
+            return f"Adding {name} didn't work, or not all of it. Output says what went wrong.", "Bad.TLabel"
+        if not applied:
+            return ("This was a preview: nothing was added. Output shows what would happen. To add it, turn on Apply "
+                    "changes in the main window, then press Add system again."), "Warn.TLabel"
+        folder = Path(load_config().roms_dir or "ROMs") / name
+        if pc:
+            return (f"{name} was added. Next:\n"
+                    f"1. Put each new game in a folder of its own in {folder}.\n"
+                    "2. On Games, pick the system, then press Scan for new and missing games.\n"
+                    "3. If a game starts the wrong program, pick it on Games, then press Change how it starts."
+                    ), "Ok.TLabel"
+        return (f"{name} was added. Next:\n"
+                f"1. Put its ROMs in {folder}.\n"
+                "2. On Metadata & Media, check New ROMs, then press Get what's missing to put them on the wheel.\n"
+                "3. On Migration, press Update RocketLauncher INIs, so RocketLauncher can start them.\n"
+                "4. Start one on Test games."), "Ok.TLabel"
 
     def _database_summary(self, system: str, databases_dir):
         from .database import find_database
@@ -12609,8 +12516,28 @@ class _SpinDoctorGUI:
         self._gwm_data = []
         self._gwm_loaded_system = ""
         self._gwm_autoload_system = ""
-        self._gwm_repopulate_tree()
-        self._gwm_count_label.configure(text="")
+        self._gwm_reads = getattr(self, "_gwm_reads", 0) + 1       # one on its way is for the last system
+        self._gwm_find_var.set("")
+        self._gwm_repopulate_tree(())
+
+    def _games_shown(self) -> None:
+        """Start on the game last picked on any page, and show what changed on the disk."""
+        system = self._gwm_system_var.get().strip()
+        if not system or self._gwm_loaded_system != system:
+            return
+        last = self._last_game(system)
+        if (last and self._gwm_picked() != [last] and not self._gwm_names_typed()
+                and any(entry["name"] == last for entry in self._gwm_data)):
+            self._gwm_repopulate_tree((last,))
+            self._gwm_see_picked()
+        self._run_background(
+            lambda: self._read_games(system), lambda rows: self._show_game_rows(system, rows), lambda _exc: None)
+        self._pc_refresh()
+
+    def _read_games(self, system: str) -> "list[dict]":
+        """*system*'s games in the order of its database. Safe off the Tk thread."""
+        return [{"name": name, "description": desc}
+                for name, desc in self._database_summary(system, load_config().databases_dir)[2]]
 
     def _gwm_load(self) -> None:
         system = self._gwm_system_var.get().strip()
@@ -12625,72 +12552,149 @@ class _SpinDoctorGUI:
             ):
                 return
         elif system in self._gwm_drafts:
-            self._gwm_data = self._gwm_drafts.pop(system)
-            self._gwm_loaded_system = system
-            self._gwm_dirty = True
-            self._gwm_repopulate_tree()
-            count = len(self._gwm_data)
-            self._gwm_count_label.configure(text=f"{count} game{'s' if count != 1 else ''}")
+            self._gwm_show(system, self._gwm_drafts.pop(system), dirty=True)
             self._set_status(f"Back to your unsaved game order for {system}. Click Save order to write it.")
             return
-        try:
-            cfg = load_config()
-            games = self._database_summary(system, cfg.databases_dir)[2]
-        except Exception as exc:  # noqa: BLE001
-            self._report_action_error("gwm load", "Load failed", str(exc))
-            return
-        self._gwm_data = [{"name": name, "description": desc} for name, desc in games]
-        self._gwm_loaded_system = system
-        self._gwm_dirty = False
-        self._gwm_repopulate_tree()
-        count = len(self._gwm_data)
-        self._gwm_count_label.configure(text=f"{count} game{'s' if count != 1 else ''}")
-        self._set_status(f"Loaded {count} games from {system}.")
+        self._gwm_reads = read = getattr(self, "_gwm_reads", 0) + 1
+        self._gwm_table.set_empty(f"Reading the games of {system}…")
 
-    def _gwm_repopulate_tree(self) -> None:
-        self._gwm_tree.delete(*self._gwm_tree.get_children())
-        for i, entry in enumerate(self._gwm_data, 1):
-            self._gwm_tree.insert("", "end", iid=str(i), values=(
-                i, entry["name"], entry["description"],
-            ))
+        def show(rows) -> None:
+            if self._gwm_reads == read:     # else another system was picked, or it is read again
+                self._gwm_show(system, rows)
+                self._set_status(f"Loaded {len(rows)} games from {system}.")
+
+        def failed(exc) -> None:
+            if self._gwm_reads == read:
+                self._gwm_table.set_empty(f"The games of {system} can't be read: {exc}")
+                self._report_action_error("gwm load", "Load failed", str(exc))
+
+        self._run_background(lambda: self._read_games(system), show, failed)
+
+    def _gwm_show(self, system: str, rows: "list[dict]", *, dirty: bool = False) -> None:
+        """Show *rows* as the games of *system*, starting on the game picked last."""
+        picked = self._gwm_picked() if self._gwm_loaded_system == system else []
+        self._gwm_data, self._gwm_loaded_system, self._gwm_dirty = rows, system, dirty
+        names = [entry["name"] for entry in rows]
+        last = self._last_game(system)
+        picked = [name for name in picked if name in names] or ([last] if last in names else [])
+        if not picked and names:
+            picked = names[:1]
+            self._gwm_first_row = (system, names[0])    # nobody picked it
+        self._gwm_table.set_empty(f"{system} has no games yet. New ROMs on Metadata & Media adds them.")
+        self._gwm_repopulate_tree(picked)
+        self._gwm_see_picked()
+
+    def _gwm_repopulate_tree(self, picked=None) -> None:
+        """Show the games that match Find, with the games *picked* (default: the
+        ones picked now) picked."""
+        picked = set(self._gwm_picked() if picked is None else picked)
+        find = self._gwm_find_var.get().strip().lower()
+        shown = [(str(i), (i, entry["description"], entry["name"])) for i, entry in enumerate(self._gwm_data, 1)
+                 if not find or find in entry["name"].lower() or find in (entry["description"] or "").lower()]
+        self._gwm_table.fill(shown)
+        rows = [iid for iid, (_i, _title, name) in shown if name in picked]
+        self._gwm_tree.selection_set(rows)
+        if rows:
+            self._gwm_tree.focus(rows[0])
+        self._gwm_show_count(len(shown) if find else None)
+        self._gwm_pick_game()
+
+    def _gwm_show_count(self, found: Optional[int] = None) -> None:
+        count = len(self._gwm_data)
+        text = f"{count:,} game{'s' if count != 1 else ''}" if self._gwm_loaded_system else ""
+        if found is not None and text:
+            text = f"{found:,} of {text}"
+        if self._gwm_dirty:
+            text += ", order not saved"
+        self._gwm_count_label.configure(text=text, style="Warn.TLabel" if self._gwm_dirty else "Dim.TLabel")
+
+    def _gwm_find_soon(self) -> None:
+        if self._gwm_find_job is not None:
+            self.root.after_cancel(self._gwm_find_job)
+        self._gwm_find_job = self.root.after(200, self._gwm_find_now)
+
+    def _gwm_find_now(self) -> None:
+        if self._gwm_find_job is not None:
+            self.root.after_cancel(self._gwm_find_job)
+        self._gwm_find_job = None
+        self._gwm_repopulate_tree()
+
+    def _gwm_find_first(self) -> None:
+        """Enter in Find: pick the first game it found."""
+        self._gwm_find_now()
+        rows = self._gwm_tree.get_children()
+        if rows:
+            self._gwm_tree.selection_set(rows[0])
+            self._gwm_tree.focus(rows[0])
+            self._gwm_tree.focus_set()
+            self._gwm_pick_game()
+
+    def _gwm_see_picked(self) -> None:
+        rows = self._gwm_tree.selection()
+        if rows:
+            self._gwm_tree.see(rows[0])
+
+    def _gwm_selected(self) -> "list[int]":
+        """The 0-based positions of the picked games, from the top."""
+        return sorted(int(iid) - 1 for iid in self._gwm_tree.selection())
+
+    def _gwm_picked(self) -> "list[str]":
+        """The names of the picked games, from the top."""
+        return [self._gwm_data[i]["name"] for i in self._gwm_selected() if i < len(self._gwm_data)]
+
+    def _gwm_names_typed(self) -> bool:
+        """Whether the name boxes hold something else than the picked game's names."""
+        return (self._rename_to_var.get(), self._rename_title_var.get()) != self._gwm_names_for
 
     def _gwm_pick_game(self) -> None:
-        """Have Rename and Fix act on the game highlighted in the table."""
-        if getattr(self, "_gwm_tree", None) is None or self._gwm_loaded_system != self._gwm_system_var.get().strip():
+        """Make the picked row the game of everything below the table.
+
+        A name typed for the last game goes, and the status bar says so: it
+        must never be given to another one.
+        """
+        picked, previous = self._gwm_picked(), self._rename_game_var.get()
+        game = picked[0] if len(picked) == 1 else ""
+        title = next((e["description"] or "" for e in self._gwm_data if e["name"] == game), "") if game else ""
+        if len(picked) > 1:
+            heading = f"Selected: {len(picked)} games"
+        elif game:
+            heading = f"Selected: {title or game}"
+        else:
+            heading = "No game picked"
+        self._gwm_box.configure(text=heading if len(heading) <= 70 else heading[:69] + "…")
+        if game == previous and (not game or self._gwm_names_typed() or self._gwm_names_for == (game, title)):
             return
-        idx = self._gwm_selected_index()
-        if not 0 <= idx < len(self._gwm_data):
-            return
-        name = self._gwm_data[idx]["name"]
-        self._rename_game_var.set(name)
-        folder = self._fixexe_folder_of(name)
-        # Empty, the folders are still being read, or the system has none.
-        if self._fixexe_game_var.get() not in ("", folder):
-            self._fixexe_game_var.set(folder)
-            self._fixexe_load_candidates()
-
-    def _fixexe_folder_of(self, name: str) -> str:
-        """The game folder in the Fix box for *name*, or *name* when it has none."""
-        folders = (str(label).replace(_NOT_IN_WHEEL_SUFFIX, "") for label in self._fixexe_game_combo["values"])
-        return next((folder for folder in folders if folder.lower() == self._folder_name(name)), name)
-
-    @staticmethod
-    def _folder_name(name: str) -> str:
-        """*name* in lower case without what Windows refuses: "Example: Two" is in "Example Two"."""
-        return "".join(ch for ch in name if ch not in '<>:"/\\|?*').strip().lower()
-
-    def _gwm_highlight(self, picked) -> None:
-        """Highlight the game *picked* in a box below, so the table never shows another."""
-        row = next((str(i) for i, entry in enumerate(self._gwm_data, 1) if picked(entry["name"])), None)
-        self._gwm_tree.selection_set((row,) if row else ())
-        if row:
-            self._gwm_tree.see(row)
+        if previous and game != previous and self._gwm_names_typed():
+            self._flash_status(f"The name you typed for {previous} was cleared: you picked another game.",
+                               revert_after_ms=15000)
+        self._rename_game_var.set(game)
+        self._gwm_names_for = (game, title)
+        self._rename_to_var.set(game)
+        self._rename_title_var.set(title)
+        for box in self._rename_boxes:
+            box.configure(state="normal" if game else "disabled")
+        system = self._gwm_loaded_system
+        if game and getattr(self, "_gwm_first_row", None) != (system, game):
+            self._gwm_first_row = None
+            self._remember_game(system, game)
+        self._pc_show_soon()
 
     def _gwm_selected_index(self) -> int:
-        sel = self._gwm_tree.selection()
-        if not sel:
-            return -1
-        return int(sel[0]) - 1  # iid is 1-based
+        """The 0-based position of the picked game, or -1 unless exactly one is picked."""
+        picked = self._gwm_selected()
+        return picked[0] if len(picked) == 1 else -1
+
+    def _gwm_rows_moved(self, first: int, last: int) -> None:
+        """Show the games from *first* to *last* (0-based) in their new order."""
+        self._gwm_dirty = True
+        if self._gwm_find_var.get().strip():
+            self._gwm_repopulate_tree(())
+            return
+        # Row ids are positions, so only the rows between the two ends change.
+        for pos in range(first, last + 1):
+            entry = self._gwm_data[pos]
+            self._gwm_tree.item(str(pos + 1), values=(pos + 1, entry["description"], entry["name"]))
+        self._gwm_show_count()
 
     def _gwm_move_up(self) -> None:
         self._move_wheel_row("gwm", -1)
@@ -12707,54 +12711,107 @@ class _SpinDoctorGUI:
             self._set_status("Load a system's games first.")
             return
         label = "title" if key == "description" else "ROM name"
-
+        picked = self._gwm_picked()
         self._gwm_data.sort(key=lambda entry: game_sort_key(entry["name"], entry["description"], key))
         self._gwm_dirty = True
-        self._gwm_repopulate_tree()
+        self._gwm_repopulate_tree(picked)
         self._set_status(f"Sorted {len(self._gwm_data)} games A→Z by {label}. Click Save order to write.")
 
+    def _ask_remove_games(self, system: str, names: "list[str]", *, applied: bool,
+                          pc: bool) -> "Optional[tuple[bool, bool]]":
+        """Ask before *names* leave the wheel. Gives whether to ignore them and
+        whether their launch files go too, or None for no."""
+        win = self.tk.Toplevel(self.root)
+        count = f"{len(names)} games" if len(names) > 1 else "this game"
+        win.title("Remove from the wheel?")
+        win.transient(self.root)
+        self._fit_geometry(win, 520, 300 + 18 * min(len(names), 10))
+        body = self.ttk.Frame(win, padding=12)
+        buttons = self.ttk.Frame(win, padding=(12, 8))
+        buttons.pack(side="bottom", fill="x")
+        body.pack(fill="both", expand=True)
+        listed = names[:10] + ([f"and {len(names) - 10} more"] if len(names) > 10 else [])
+        self._responsive_label(
+            body, text=f"Remove {count} from the {system} wheel?\n\n" + "\n".join(f"• {name}" for name in listed),
+        ).pack(fill="x")
+        self._responsive_label(
+            body, text=("The ROMs and media stay on the disk, so the next sync or scan can put them back."
+                        if len(names) > 1 else
+                        "The ROM and its media stay on the disk, so the next sync or scan can put it back."),
+        ).pack(fill="x", pady=(8, 6))
+        ignore = self.tk.BooleanVar(master=win, value=False)
+        self.ttk.Checkbutton(
+            body, text=f"Ignore {'them' if len(names) > 1 else 'it'}, so a sync or scan leaves "
+            f"{'them' if len(names) > 1 else 'it'} out", variable=ignore).pack(anchor="w")
+        launch = self.tk.BooleanVar(master=win, value=False)
+        if pc:
+            self.ttk.Checkbutton(
+                body, text="Also delete the launch file, after a backup" if len(names) == 1
+                else "Also delete their launch files, after a backup", variable=launch).pack(anchor="w")
+        if not applied:
+            self._responsive_label(
+                body, text="Apply changes is off, so this only shows what would happen.",
+            ).pack(fill="x", pady=(8, 0))
+        answer = []
+
+        def yes() -> None:
+            answer.append((bool(ignore.get()), bool(launch.get())))
+            win.destroy()
+
+        self.ttk.Button(buttons, text="Remove" if applied else "Show what would happen", style="Main.TButton",
+                        command=yes).pack(side="right")
+        cancel = self.ttk.Button(buttons, text="Cancel", command=win.destroy)
+        cancel.pack(side="right", padx=(0, 6))
+        cancel.focus_set()
+        win.grab_set()
+        self.root.wait_window(win)
+        return answer[0] if answer else None
+
+    @staticmethod
+    def _in_batches(names: "list[str]", most: int = 16000) -> "list[list[str]]":
+        """*names* in lists short enough for Windows' limit on a command line."""
+        batches, length = [], 0
+        for name in names:
+            if not batches or length + len(name) + 3 > most:
+                batches.append([])
+                length = 0
+            batches[-1].append(name)
+            length += len(name) + 3
+        return batches
+
     def _gwm_remove(self) -> None:
-        idx = self._gwm_selected_index()
-        if idx < 0:
-            self._set_status("Select a game to remove.")
+        names = self._gwm_picked()
+        if not names:
+            self._flash_validation("Pick one or more games in the list first.")
             return
-        game_name = self._gwm_data[idx]["name"]
         system = self._gwm_loaded_system or self._gwm_system_var.get().strip()
-        apply_ = self._global_apply_var.get()
-        rm_pc = getattr(self, "_gwm_remove_pclauncher_var", None) and self._gwm_remove_pclauncher_var.get()
-
-        if apply_ and not self.messagebox.askyesno(
-            "Remove game?",
-            f"Remove '{game_name}' from the {system} wheel database?\n\n"
-            + ("The matching PCLauncher INI will also be deleted, after a backup. " if rm_pc else "")
-            + "The game's files and media stay, so the next run with New ROMs, or Scan and add new "
-            "games, puts it back on the wheel. To keep it off, also add it under "
-            "Maintenance > Ignored games.",
-        ):
+        applied = bool(self._global_apply_var.get())
+        choice = self._ask_remove_games(system, names, applied=applied, pc=self._pc_games)
+        if choice is None:
             return
+        ignore, launch_files = choice
+        options = (["--apply"] if applied else []) + ["--verbose"] + (
+            ["--remove-pclauncher"] if launch_files else [])
+        batches = self._in_batches(names)
+        steps = [("games", _with_names(["game", "remove", "--system", system], batch, options)) for batch in batches]
+        if ignore and applied:
+            # Last: a game that couldn't be removed isn't ignored either.
+            steps += [("ignored games", _with_names(["ignore", "add", "--system", system], batch)) for batch in batches]
 
-        options = (["--apply"] if apply_ else []) + ["--verbose"]
-        if rm_pc:
-            options.append("--remove-pclauncher")
-
-        def _on_done(rc: int) -> None:
-            if not apply_:
+        def done(worked: int) -> None:
+            if not applied:
+                if ignore and worked:
+                    self._tell(f"\nWith Apply changes on, this also goes on the ignore list: {_listed(names)}\n")
                 return
-            if rm_pc:
-                self._gwm_remove_pclauncher_var.set(False)   # for this game, not the next one
-            if rc != 0 or self._gwm_loaded_system != system:
-                return
-            # Search by name in case the user reordered during the CLI run.
-            for i, entry in enumerate(self._gwm_data):
-                if entry["name"] == game_name:
-                    self._gwm_data.pop(i)
-                    break
-            self._gwm_repopulate_tree()
-            count = len(self._gwm_data)
-            self._gwm_count_label.configure(text=f"{count} game{'s' if count != 1 else ''}")
+            gone = {name for batch in batches[:worked] for name in batch}
+            if gone and self._gwm_loaded_system == system:
+                self._gwm_data = [entry for entry in self._gwm_data if entry["name"] not in gone]
+                self._gwm_repopulate_tree(())
+            draft = self._gwm_drafts.get(system)
+            if gone and draft is not None:
+                self._gwm_drafts[system] = [entry for entry in draft if entry["name"] not in gone]
 
-        self._run_cli("spindoctor", _with_names(["game", "remove", "--system", system], [game_name], options),
-                      on_complete=_on_done)
+        self._run_steps(steps, "The games are done.", after=done)
 
     def _gwm_save_order(self) -> None:
         system = self._gwm_loaded_system
@@ -12794,6 +12851,7 @@ class _SpinDoctorGUI:
             if (self._gwm_loaded_system == system
                     and [entry["name"] for entry in self._gwm_data] == names):
                 self._gwm_dirty = False
+                self._gwm_repopulate_tree()
             # Another system was picked while it was being saved.
             draft = self._gwm_drafts.get(system)
             if draft is not None and [entry["name"] for entry in draft] == names:
@@ -12894,13 +12952,6 @@ class _SpinDoctorGUI:
                 button.pack_forget()
                 button.master.configure(width=1)        # pack keeps the last size
 
-    def _refresh_rename_games(self) -> None:
-        self._fill_game_combo(
-            self._rename_system_var.get().strip(),
-            getattr(self, "_rename_game_combo", None), self._rename_game_var,
-        )
-        self._gwm_pick_game()
-
     def _refresh_fav_games(self) -> None:
         self._fill_game_combo(
             self._fav_system_var.get().strip(),
@@ -12920,24 +12971,43 @@ class _SpinDoctorGUI:
         )
 
     def _run_rename_or_clone(self, verb: str) -> None:
-        """Shared dispatcher for the `rename` / `clone` buttons.
-
-        Both CLI commands accept the same `--system / --game / --to`
-        flag triple; only the verb differs.
-        """
+        """Run `rename` or `clone` with the names in the boxes, or for a new title
+        alone `batch-edit`, which is what changes a title."""
         sys_ = self._rename_system_var.get().strip()
         game = self._rename_game_var.get().strip()
         to = self._rename_to_var.get().strip()
-        if not (sys_ and game and to):
-            self._flash_validation(
-                "Pick a system, select a game, and fill in New name."
-            )
+        title, old_title = self._rename_title_var.get().strip(), self._gwm_names_for[1].strip()
+        if not (sys_ and game):
+            self._flash_validation("Pick one game in the list first.")
             return
-        args = [verb, "--system", sys_, "--game", game, "--to", to]
-        if not self._global_apply_var.get():
-            self._run_cli("spindoctor", args)
+        if not to or (old_title and not title):
+            self._flash_validation(f"The {'ROM name' if not to else 'title'} can't be empty.")
+            return
+        if verb == "clone" and to == game:
+            self._flash_validation("Type another ROM name for the copy first.")
+            return
+        if to == game and title == old_title:
+            self._flash_validation("Change the ROM name or the title first.")
+            return
+        applied = bool(self._global_apply_var.get())
+        if to == game:
+            args = ["batch-edit", "--system", sys_, "--game", game, "--set", f"description={title}"]
+        else:
+            args = [verb, "--system", sys_, "--game", game, "--to", to]
+            if title != old_title:
+                args += ["--display-name", title]
+
+        def done(rc: int) -> None:
+            if rc == 0 and applied:
+                self._gwm_renamed(sys_, game, to, title, clone=verb == "clone")
+
+        if not applied:
+            self._run_cli("spindoctor", args, on_complete=done)
             return
         args.append("--apply")
+        if to == game:
+            self._run_cli("spindoctor", args, on_complete=done)
+            return
         if self._refused_as_busy():
             return
 
@@ -12950,54 +13020,160 @@ class _SpinDoctorGUI:
                 f"{verb.capitalize()} game?",
                 "\n\n".join(found) + f"\n\n{verb.capitalize()} '{game}' to '{to}' anyway?",
             ):
-                self._run_cli("spindoctor", args)
+                self._run_cli("spindoctor", args, on_complete=done)
 
         # What stopped the plan stops the command too, and a preview says what it is.
         self._run_background(warnings, ask, lambda _exc: self._run_cli("spindoctor", args[:-1]))
 
-    def _run_add_system(self, pc: bool) -> None:
-        name = self._systems_name_var.get().strip()
-        if not name:
-            self._flash_validation(
-                "Type a system name (e.g. 'Nintendo Entertainment "
-                "System' or 'PC Games') first."
-            )
-            return
-        args = []
-        if self._systems_no_sys_media_var.get():
-            args.append("--no-system-media")
-        if self._systems_no_game_media_var.get():
-            args.append("--no-game-media")
-        if pc:
-            # The CLI's title-review step calls input() on each game.
-            # The GUI can't satisfy stdin, so always auto-accept the
-            # proposed title. Users who want to curate titles can run
-            # `spindoctor pc-rename <system>` from a terminal.
-            args.append("--no-interactive")
-            if getattr(self, "_add_pc_overwrite_var", None) and self._add_pc_overwrite_var.get():
-                args.append("--overwrite-pclauncher")
-        if self._global_apply_var.get():
-            args.append("--apply")
-        self._run_cli("spindoctor", _with_names(["add-pc-system" if pc else "add-system"], [name], args))
+    def _gwm_renamed(self, system: str, game: str, to: str, title: str, *, clone: bool) -> None:
+        """Show a game's new names at once, also in an order that isn't saved yet."""
+        for rows in [self._gwm_drafts.get(system)] + [self._gwm_data] * (self._gwm_loaded_system == system):
+            at = next((i for i, entry in enumerate(rows or ()) if entry["name"] == game), None)
+            if at is None:
+                continue
+            if clone:
+                rows.append({"name": to, "description": title or to})
+            else:
+                rows[at] = {"name": to, "description": title or to}
+        if self._gwm_loaded_system == system:
+            if self._rename_game_var.get() == game:
+                self._gwm_names_for = (self._rename_to_var.get(), self._rename_title_var.get())
+                self._gwm_repopulate_tree((to,))
+                self._gwm_see_picked()
+            else:
+                self._gwm_repopulate_tree()
 
-    def _run_pc_rename(self) -> None:
+    # ── PC games ──────────────────────────────────────────────────────────────
+
+    def _pc_forget(self) -> None:
+        """Hide the PC box until the system is known to start PC games."""
+        self._pc_looks: "dict[str, object]" = {}
+        self._pc_games = False
+        self._pc_box.pack_forget()
+
+    def _pc_look(self, what: str, work, show) -> None:
+        """Run *work* off the Tk thread and *show* its result or exception, unless
+        another system was picked by then, or *what* is being read again."""
+        looks = self._pc_looks
+        look = looks[what] = object()
+
+        def done(found) -> None:
+            if self._pc_looks is looks and looks.get(what) is look:
+                show(found)
+
+        self._run_background(work, done, done)
+
+    def _pc_refresh(self) -> None:
+        """Show the PC box for a system that starts PC games, and what it found."""
+        system = self._fixexe_system_var.get().strip()
+        if not system:
+            return
+
+        def show(starts) -> None:
+            if starts is not True:      # no, or its settings can't be read
+                self._pc_forget()
+                return
+            self._pc_games = True
+            if not self._pc_box.winfo_manager():
+                self._pc_new.configure(text="Looking for games that aren't on the wheel yet…")
+                self._pc_box.pack(fill="x", pady=(0, 8))
+            self._pc_show_game()
+            self._pc_look("scan", lambda: scan_wheel(system, load_config()), self._pc_show_scan)
+
+        self._pc_look("system", lambda: PcSetup(system, load_config()).starts_programs(), show)
+
+    def _pc_show_scan(self, found) -> None:
+        if isinstance(found, Exception):
+            self._pc_new.configure(text=f"Can't look for new games: {found}")
+            return
+
+        def some(names) -> str:
+            return _listed(names[:3] + ([f"{len(names) - 3} more"] if len(names) > 3 else []))
+
+        lines = []
+        if found.new:
+            lines.append(f"Not on the wheel yet: {some(found.new)}.")
+        if found.gone:
+            lines.append(f"On the wheel, but the program is gone: {some(found.gone)}.")
+        self._pc_new.configure(text="\n".join(lines) or "Every game found is on the wheel, and none is missing.")
+
+    def _pc_show_soon(self) -> None:
+        """Show how the picked game starts once the arrow keys rest on it."""
+        if self._pc_job is not None:
+            self.root.after_cancel(self._pc_job)
+            self._pc_job = None
+        if self._pc_games:
+            self._pc_starts.configure(text="", style="Dim.TLabel")
+            self._pc_job = self.root.after(250, self._pc_show_game)
+
+    def _pc_show_game(self) -> None:
+        self._pc_job = None
+        system, game = self._fixexe_system_var.get().strip(), self._rename_game_var.get().strip()
+        if not game:
+            self._pc_starts.configure(text="Pick one game in the list to see what it starts.", style="Dim.TLabel")
+            return
+
+        def show(found) -> None:
+            text, style = (f"Can't read it: {found}", "Bad.TLabel") if isinstance(found, Exception) else found
+            self._pc_starts.configure(text=text, style=style)
+
+        self._pc_look("game", lambda: self._read_pc_start(system, game), show)
+
+    @staticmethod
+    def _read_pc_start(system: str, game: str) -> "tuple[str, str]":
+        """What *game* starts, in words, and the label style for it. Safe off the Tk thread."""
+        from . import pc_setup
+
+        setup = PcSetup(system, load_config())
+        if setup.uses_pclauncher(game) is False:
+            return f"{setup.emulator(game) or 'another system'}, so there is no program to change here.", "Dim.TLabel"
+        program = setup.setting(game, "DiscImage") or setup.setting(game, "Application")
+        state = setup.state(game)
+        if setup.setting(game, "SteamID"):
+            program = f"Steam game {setup.setting(game, 'SteamID')}"
+        elif not program and state == pc_setup.STARTS:
+            program = "a game from Origin"
+        if state == pc_setup.NOT_SET_UP:
+            return "nothing yet: no program is set for it.", "Warn.TLabel"
+        if state == pc_setup.GONE:
+            return f"{program}\nThat file isn't there any more.", "Bad.TLabel"
+        if state == pc_setup.UNKNOWN:
+            return f"{program}\nIts drive isn't connected, so SpinDoctor can't check it.", "Warn.TLabel"
+        return program, "TLabel"
+
+    def _pc_change_start(self) -> None:
+        game = self._rename_game_var.get().strip()
+        if not game:
+            self._flash_validation("Pick one game in the list first.")
+            return
+        old = getattr(self, "_pc_window", None)
+        if old is not None and old.win.winfo_exists():
+            old.win.destroy()
+        self._pc_window = _PcStartWindow(self, self._fixexe_system_var.get().strip(), game)
+
+    def _run_pc_scan(self) -> None:
         system = self._systems_old_var.get().strip()
         if not system:
             self._flash_validation(
                 "Pick a PC system in the sidebar first."
             )
             return
-        # Use add-pc-system with --no-menu/--no-system-media/--no-game-media so
-        # only the database XML and PCLauncher INIs are updated (the wheel entry
-        # and system artwork were already set up when the system was first added).
-        # --no-interactive auto-accepts proposed titles so stdin is never needed.
+        # Only the database and the launch files: the wheel's entry and its
+        # artwork were set up when the system was added. --no-interactive takes
+        # the titles it proposes, as a window has no stdin to ask on.
         args = ["--no-menu", "--no-system-media", "--no-game-media", "--no-interactive"]
-        if self._global_apply_var.get():
+        applied, missing = bool(self._global_apply_var.get()), bool(self._pc_remove_missing_var.get())
+        if applied:
             args.append("--apply")
-        if getattr(self, "_pc_overwrite_var", None) and self._pc_overwrite_var.get():
-            args.append("--overwrite-pclauncher")
+        if missing:
+            args.append("--remove-missing")
 
-        def checked(pc_systems):
+        def read():
+            return (self._cli_json(["systems", "--pc-only", "--json"]),
+                    scan_wheel(system, load_config()).gone if applied and missing else [])
+
+        def checked(found):
+            pc_systems, gone = found
             if system not in pc_systems:
                 self._flash_validation(
                     f"{system} is not configured to use PCLauncher. "
@@ -13005,11 +13181,19 @@ class _SpinDoctorGUI:
                     "use New ROMs on Metadata & Media."
                 )
                 return
-            self._run_cli("spindoctor", _with_names(["add-pc-system"], [system], args))
+            if gone and not self.messagebox.askyesno(
+                "Take off missing games?",
+                f"The program of {len(gone)} game{'s' if len(gone) != 1 else ''} on the {system} wheel is gone:\n\n"
+                + "\n".join(f"• {name}" for name in gone[:10])
+                + (f"\n• and {len(gone) - 10} more" if len(gone) > 10 else "")
+                + "\n\nTake them off the wheel, and delete their launch files after a backup? New games are added too.",
+            ):
+                return
+            self._run_cli("spindoctor", _with_names(["add-pc-system"], [system], args),
+                          on_complete=lambda rc: rc == 0 and applied and self._pc_remove_missing_var.set(False))
 
         self._run_background(
-            lambda: self._cli_json(["systems", "--pc-only", "--json"]),
-            checked,
+            read, checked,
             lambda exc: self._flash_validation(f"Could not check PC systems: {exc}"),
         )
 
@@ -17031,126 +17215,8 @@ class _SpinDoctorGUI:
             text="The new one plays the next time HyperSpin starts. Turn this off to keep a video you picked yourself.",
         ).pack(fill="x", padx=6)
 
-        # ── Console start-up logos (emulators' boot ROM / BIOS intros) ────
-        logos_lf = self.ttk.LabelFrame(frame, text="Console start-up logos")
-        logos_lf.pack(fill="both", expand=True, pady=(0, 8))
-        self._help_text(
-            logos_lf,
-            text="The emulators here can play a console's own start-up logo (Game Boy, PlayStation, Dreamcast…) before each game, so the logo can be turned on and off. Below the list are the ones that can't turn it on yet, such as one without the boot ROM or BIOS it needs. Close the emulators first.",
-        ).pack(fill="x", padx=6, pady=(6, 6))
-        logos_frame = self.ttk.Frame(logos_lf)
-        logos_frame.pack(fill="both", expand=True, padx=6, pady=(0, 4))
-        logos_frame.columnconfigure(0, weight=1)
-        logos_frame.rowconfigure(0, weight=1)
-        logos_tree = self.ttk.Treeview(
-            logos_frame, columns=("consoles", "logo"),
-            show="tree headings", height=8, selectmode="extended",
-        )
-        logos_tree.heading("#0", text="Emulator")
-        logos_tree.heading("consoles", text="Consoles")
-        logos_tree.heading("logo", text="Start-up logo now")
-        logos_tree.column("#0", width=self._px(300))
-        logos_tree.column("consoles", width=self._px(300))
-        logos_tree.column("logo", width=self._px(130), anchor="center")
-        logos_scroll = self._vertical_scrollbar(logos_frame, logos_tree)
-        logos_tree.grid(row=0, column=0, sticky="nsew")
-        logos_scroll.grid(row=0, column=1, sticky="ns")
-        self._boot_intros_tree = logos_tree
-        self._boot_intros_names: dict[str, str] = {}
-        self._boot_intros_note = self.ttk.Label(
-            logos_lf, text="", foreground=_FG_DIM, wraplength=self._px(860), justify="left",
-        )
-        self._boot_intros_note.pack(anchor="w", padx=6, pady=(0, 4))
-        logos_btns = self.ttk.Frame(logos_lf)
-        logos_btns.pack(anchor="w", padx=6, pady=(0, 8))
-        self.ttk.Button(
-            logos_btns, text="↻ Refresh", command=self._refresh_boot_intros_list,
-        ).pack(side="left")
-        self.ttk.Button(
-            logos_btns, text="Turn on selected",
-            command=lambda: self._boot_intros_set(True, selected=True),
-        ).pack(side="left", padx=(6, 0))
-        self.ttk.Button(
-            logos_btns, text="Turn off selected",
-            command=lambda: self._boot_intros_set(False, selected=True),
-        ).pack(side="left", padx=(6, 0))
-        self.ttk.Button(
-            logos_btns, text="All on",
-            command=lambda: self._boot_intros_set(True, selected=False),
-        ).pack(side="left", padx=(12, 0))
-        self.ttk.Button(
-            logos_btns, text="All off",
-            command=lambda: self._boot_intros_set(False, selected=False),
-        ).pack(side="left", padx=(6, 0))
-
         self._when_shown("Intro Video", self._refresh_introvideo)
-        self._refresh_boot_intros_list()
         return frame
-
-    def _refresh_boot_intros_list(self) -> None:
-        tree = getattr(self, "_boot_intros_tree", None)
-        if tree is None:
-            return
-        from .boot_intros import survey
-
-        cfg = load_config()
-        self._boot_intros_shown_for = (cfg.rocketlauncher_dir, cfg.emulators_dir)
-        request = self._boot_intros_request = getattr(self, "_boot_intros_request", 0) + 1
-        note = getattr(self, "_boot_intros_note", None)
-        if not tree.get_children():
-            tree.insert("", "end", text="Reading the emulators' settings…", values=("", ""))
-
-        def done(found):
-            if request != self._boot_intros_request:
-                return
-            old = getattr(self, "_boot_intros_names", {})
-            picked = {old.get(iid) for iid in tree.selection()} - {None}
-            tree.delete(*tree.get_children())
-            self._boot_intros_names = {}
-            if isinstance(found, Exception):  # a broken settings file must not break the page
-                tree.insert("", "end", text=f"Could not read emulator settings: {found}", values=("", ""))
-                if note is not None:
-                    note.configure(text="")
-                return
-            # What can be switched now. A logo that is on without its file counts:
-            # turning it off is what lets those games start again.
-            shown = [t for t in found.targets if t.switchable or (not t.problem and t.state is not False)]
-            if not shown:
-                tree.insert("", "end", text="No emulator here can turn its start-up logo on and off",
-                            values=("", ""))
-            for t in shown:
-                logo = {True: "On", False: "Off", None: "Mixed"}[t.state]
-                if t.waits_for:
-                    logo += ", file missing"
-                iid = tree.insert("", "end", text=t.label, values=(t.setting.consoles, logo))
-                # The label is what 'boot-intros on/off' picks this row alone by.
-                self._boot_intros_names[iid] = t.label
-            again = [iid for iid, label in self._boot_intros_names.items() if label in picked]
-            if again:
-                tree.selection_set(again)
-            waiting = [f"{t.label}: {t.waits_for}." for t in found.targets if t.waits_for]
-            if note is not None:
-                note.configure(text="Can't turn the logo on yet. " + " ".join(waiting) if waiting else "")
-
-        self._run_background(lambda: survey(cfg), done, done)
-
-    def _boot_intros_set(self, turn_on: bool, *, selected: bool) -> None:
-        args = ["boot-intros", "on" if turn_on else "off"]
-        tree = getattr(self, "_boot_intros_tree", None)
-        rows = (tree.selection() if tree else ()) if selected else list(self._boot_intros_names)
-        names = [self._boot_intros_names[i] for i in rows if i in self._boot_intros_names]
-        if not names:
-            self._flash_validation("Pick one or more emulators in the list first." if selected
-                                   else "No emulator here can turn its start-up logo on and off.")
-            return
-        # "All" means the rows listed, never an emulator still missing its file.
-        args += names
-        if self._global_apply_var.get():
-            args.append("--apply")
-        self._run_cli(
-            "spindoctor", args,
-            on_complete=lambda _rc: self._refresh_boot_intros_list(),
-        )
 
     def _show_introvideo_setup_note(self, cfg, problem: Optional[str] = None) -> None:
         """Name the intro settings still to be filled in on Setup, if any, or
@@ -18087,6 +18153,15 @@ class _SpinDoctorGUI:
             found.append(f"Setup: {fields} field{'s' if fields != 1 else ''}")
         if getattr(self, "_mm_dirty", False):
             found.append("Systems: the order or visibility of the main menu")
+        if getattr(self, "_ws_pending", {}):
+            names = {row.name.lower(): row.name for row in self._ws_rows}
+            found.append(f"Systems: where {_listed([names.get(key, key) for key in self._ws_pending])} "
+                         f"{'starts' if len(self._ws_pending) == 1 else 'start'}")
+        if getattr(self, "_ovr_fold", None) is not None:
+            if self._ovr_unsaved():
+                found.append(f"Systems: the settings of {_listed(self._ovr_unsaved())}")
+            if self._ovr_title_edits:
+                found.append(f"Systems: the window title of {_listed(sorted(self._ovr_title_edits))}")
         orders = set(getattr(self, "_gwm_drafts", {}))
         if getattr(self, "_gwm_dirty", False):
             orders.add(self._gwm_loaded_system)
@@ -19108,6 +19183,176 @@ class _RestoreWindow:
         if len(chosen) < len(self.entry["parts"]):
             args += ["--include", ",".join(chosen)]
         self.app._run_backup_restore(args + self._options(), on_start=self.close)
+
+
+
+
+class _PcStartWindow:
+    """The window that changes which program one PC game starts, and how.
+
+    It keeps its own game: picking another one on Games doesn't change what it
+    saves. The program goes through ``pc-fix-exe``, the rest through ``pc-set``.
+    """
+
+    #: PCLauncher's ways to close a game, in words.
+    CLOSE = (
+        ("", "Standard: close its first window"),
+        ("InGame", "I quit inside the game"),
+        ("Process Close Application", "End the program"),
+        ("WinClose Application", "Close the window with the title below"),
+        ("Process Close AppWaitExe", "End the program it waits for"),
+        ("WinClose AppWaitExe", "Close the window of the program it waits for"),
+        ("Send Alt+F4", "Press Alt+F4"),
+    )
+    KEYS = ("Parameters", "ExitMethod", "AppWaitExe", "FadeTitle")
+
+    def __init__(self, app, system: str, game: str) -> None:
+        self.app, self.system, self.game = app, system, game
+        self.filled: "Optional[dict[str, str]]" = None      # None until the settings are read
+        tk, ttk = app.tk, app.ttk
+        win = self.win = tk.Toplevel(app.root)
+        win.title(f"How {game} starts")
+        win.transient(app.root)
+        app._fit_geometry(win, 700, 540)
+        buttons = ttk.Frame(win, padding=(12, 8))
+        buttons.pack(side="bottom", fill="x")
+        body = ttk.Frame(win, padding=12)
+        body.pack(fill="both", expand=True)
+
+        app._responsive_label(body, text="Programs in its folder, the likeliest first. Pick one, or press Browse.").pack(
+            fill="x", pady=(0, 4))
+        self.table = Table(app, body, (("program", "Program", 200, True), ("folder", "Folder", 360, True)),
+                           height=6, empty="Reading the game's folder…")
+        self.table.frame.pack(fill="x", pady=(0, 8))
+        self.table.tree.bind("<<TreeviewSelect>>", lambda _e: self._picked(), add="+")
+
+        self.program = tk.StringVar(master=win)
+        self.vars = {key: tk.StringVar(master=win) for key in self.KEYS}
+        form = ttk.Frame(body)
+        form.pack(fill="x")
+        form.columnconfigure(1, weight=1)
+        browse = ttk.Button(form, text="Browse…", command=self._browse)
+        rows = (
+            ("Program", self.program, "", browse),
+            ("Start with", self.vars["Parameters"], "Options for the program, such as -fullscreen.", None),
+            ("Wait for", self.vars["AppWaitExe"], "The real game, when the program only launches it. Such as Game.exe.", None),
+            ("To close it", self.vars["ExitMethod"], "", None),
+            ("Window title", self.vars["FadeTitle"], "What the game's window says.", None),
+        )
+        for at, (label, var, hint, extra) in enumerate(rows):
+            ttk.Label(form, text=label).grid(row=2 * at, column=0, sticky="w", padx=(0, 8), pady=(4, 0))
+            if label == "To close it":
+                box = ttk.Combobox(form, textvariable=var, state="readonly", values=[text for _m, text in self.CLOSE])
+            else:
+                box = ttk.Entry(form, textvariable=var)
+                box.bind("<Return>", lambda _e: self.save())
+            box.grid(row=2 * at, column=1, sticky="ew", pady=(4, 0), columnspan=1 if extra else 2)
+            if extra is not None:
+                extra.grid(row=2 * at, column=2, padx=(4, 0), pady=(4, 0))
+            if hint:
+                note = app._responsive_label(form, text=hint)
+                note.configure(style="Dim.TLabel")
+                note.grid(row=2 * at + 1, column=1, columnspan=2, sticky="ew")
+        self.note = app._responsive_label(body, text="")
+        self.note.pack(fill="x", pady=(8, 0))
+        ttk.Button(buttons, text="Save", style="Main.TButton", command=self.save).pack(side="left")
+        ttk.Button(buttons, text="Close", command=win.destroy).pack(side="right")
+        app._run_background(self._read, self._show, lambda exc: self._show(exc))
+
+    def _read(self) -> "tuple[dict[str, str], list[Path]]":
+        setup = PcSetup(self.system, load_config())
+        values = {key: setup.setting(self.game, key) for key in ("Application", *self.KEYS)}
+        folder = setup.game_folder(self.game)
+        return values, list_exe_candidates(folder, self.game) if folder is not None else []
+
+    def _show(self, found) -> None:
+        if not self.win.winfo_exists():
+            return
+        if isinstance(found, Exception):
+            self.table.set_empty(f"Can't read the game's settings: {found}")
+            return
+        values, paths = found
+        values["Application"] = values["Application"].strip('"').strip()
+        self.paths = [str(path) for path in paths]
+        self.table.fill([(str(i), (path.name, str(path.parent))) for i, path in enumerate(paths)])
+        self.table.set_empty("No program was found in the game's folder. Press Browse to pick one.")
+        typed, self.filled = self._values(), values
+        words = dict(self.CLOSE)
+        if not self.program.get():      # what was typed or picked while it was read stays
+            self.program.set(values["Application"])
+        for key, var in self.vars.items():
+            if not typed[key]:
+                var.set(words.get(values[key], values[key]) if key == "ExitMethod" else values[key])
+
+    def _values(self) -> "dict[str, str]":
+        methods = {text: method for method, text in self.CLOSE}
+        values = {key: var.get().strip() for key, var in self.vars.items()}
+        values["ExitMethod"] = methods.get(values["ExitMethod"], values["ExitMethod"])
+        return {"Application": self.program.get().strip().strip('"').strip(), **values}
+
+    def _picked(self) -> None:
+        rows = self.table.tree.selection()
+        if rows:
+            self.program.set(self.paths[int(rows[0])])
+
+    def _browse(self) -> None:
+        current = self.program.get().strip()
+        folder = Path(current).parent if current and Path(current).parent.is_dir() else (
+            Path(self.paths[0]).parent if getattr(self, "paths", None) else Path(load_config().roms_dir or Path.home()))
+        path = self.app.filedialog.askopenfilename(
+            parent=self.win, title="Pick the program", initialdir=str(folder),
+            filetypes=[("Programs and scripts", "*.exe;*.ahk;*.bat"), ("All files", "*.*")],
+        )
+        if path:
+            self.program.set(str(Path(path)))       # Tk returns it with "/" on Windows
+
+    def _say(self, text: str, style: str = "Warn.TLabel") -> None:
+        self.note.configure(text=text, style=style)
+
+    def save(self) -> None:
+        if self.filled is None:
+            self._say("The game's settings are still being read. Try again in a moment.")
+            return
+        values = self._values()
+        changed = {key: value for key, value in values.items() if value != self.filled[key]}
+        if not changed and values["Application"]:
+            self._say("Nothing to save: nothing was changed.")
+            return
+        applied = bool(self.app._global_apply_var.get())
+        names, apply = [self.system, self.game], ["--apply"] * applied
+        steps = []
+        if "Application" in changed or not values["Application"]:
+            # Without a program it picks the likeliest itself.
+            exe = ["--exe", values["Application"]] if values["Application"] else []
+            steps.append(("program", _with_names(["pc-fix-exe"], names, apply + exe)))
+        keys = [part for key in self.KEYS if key in changed for part in ("--set", f"{key}={values[key]}")]
+        if keys:
+            steps.append(("settings", _with_names(["pc-set"], names, keys + apply)))
+
+        def done(worked: int) -> None:
+            if applied and worked:
+                self.app._pc_show_game()
+            if not self.win.winfo_exists():
+                return
+            if worked < len(steps):
+                self._say("That didn't work, or not all of it. Output says what went wrong.", "Bad.TLabel")
+            elif applied:
+                self._say("Saved. Start it on Test games to check it.", "Ok.TLabel")
+                self.app._run_background(self._read, self._saved, lambda _exc: None)
+            else:
+                self._say("This was a preview: nothing was changed. Output shows what would be. To save it, turn on "
+                          "Apply changes in the main window, then press Save again.")
+
+        self.app._run_steps(steps, f"{self.game} is done.", after=done)
+
+    def _saved(self, found) -> None:
+        """Take over what the files hold after a save."""
+        self.filled, _paths = found
+        self.filled["Application"] = self.filled["Application"].strip('"').strip()
+        if not self.win.winfo_exists():
+            return
+        if not self.program.get():
+            self.program.set(self.filled["Application"])
 
 
 class _DoneMarker:

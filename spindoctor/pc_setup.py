@@ -9,9 +9,11 @@ those from games that are gone, so a working game is never removed or replaced.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
+from .database import load_database
 from .rl_rom_paths import _resolve_rom_path, _RomLookup
 from .rocketlauncher import _read_rl_ini, _win_safe_stem
 
@@ -19,6 +21,16 @@ STARTS = "starts"            # its program is there, or it is a Steam or Origin 
 UNKNOWN = "unknown"          # its program is on a drive that isn't connected
 GONE = "gone"                # its program isn't there any more
 NOT_SET_UP = "not set up"    # PCLauncher has no program for it
+
+#: The settings add-pc-system gives a system that has none of its own, so that every
+#: other part of SpinDoctor (audit, scraper, organize) treats it as a PC library.
+PC_DEFAULT_OVERRIDES: dict = {
+    "rom_extensions": [".exe", ".lnk", ".url", ".bat"],
+    "layout": "flat",
+    "emulator": "PCLauncher",
+    "recursive_scan": True,
+    "title_strategy": "smart",
+}
 
 # steam://..., com.epicgames.launcher://..., shell:AppsFolder\\...: an address
 # Windows opens, not a file. A single letter before the colon is a drive.
@@ -36,12 +48,21 @@ class PcSetup:
         self.module = self.look.modules_dir() / "PCLauncher" / "PCLauncher.ahk" if self.look else None
         self.overrides = self.look.game_overrides(system) if self.look else {}
 
-    def _setting(self, game: str, key: str) -> str:
+    def setting(self, game: str, key: str) -> str:
         """*key* for *game* the way PCLauncher reads it: its own INI, the wheel's, PCLauncher's."""
         if self.look is None:
             return ""
         value, _ini = self.look.module_setting(self.module, self.system, _win_safe_stem(game), [game], key)
-        return value.strip().strip('"').strip()
+        return value.strip()
+
+    def _setting(self, game: str, key: str) -> str:
+        """:meth:`setting` without the quotes around it, for a path."""
+        return self.setting(game, key).strip('"').strip()
+
+    def starts_programs(self) -> bool:
+        """Whether the wheel, or a game on it with settings of its own, starts through PCLauncher."""
+        return bool(self.uses_pclauncher("")) or any(
+            emulator.lower() == "pclauncher" for emulator, _system in self.overrides.values())
 
     def _state(self, get: Callable[[str], str]) -> str:
         # Steam or Origin starts it. RLUI writes OriginGame=false for a game that isn't one.
@@ -166,3 +187,54 @@ class PcSetup:
         finds_inis = "ini" in {e.lower().lstrip(".") for e in src.exts} and any(
             folder == self.module.parent / self.system for _text, folder in src.folders)
         return finds_inis or any(self.only_shared(game) for game in games)
+
+
+@dataclass
+class WheelScan:
+    """What a scan of a PC wheel's ROM folder finds, before anything is written."""
+
+    setup: PcSetup
+    wheel_games: "set[str]"
+    titles: "dict[str, Path]"       # the games the wheel has or gets, each with its program or shortcut
+    ignored: "list[str]"
+    in_use: "dict[str, str]"        # see PcSetup.in_use
+    hidden: "set[str]"              # commented out in the database, so left out
+    kept: "set[str]"                # not among the titles, but RocketLauncher can start them
+    gone: "list[str]"               # not among the titles, and their program is gone
+
+    @property
+    def new(self) -> "list[str]":
+        """The titles that a scan adds."""
+        return sorted(set(self.titles) - self.wheel_games - self.hidden)
+
+
+def scan_wheel(system: str, config, titles: "Optional[dict[str, Path]]" = None) -> WheelScan:
+    """Compare *system*'s wheel with its ROM folder. Changes nothing.
+
+    *titles* is ``{title: path}`` of the games found; by default the ones a scan
+    that asks nothing takes. Without any, no game counts as gone: the ROM folder
+    is empty or its drive isn't connected.
+    """
+    if titles is None:
+        from .pc_titles import propose_titles, review_titles
+
+        titles = {}
+        proposals = propose_titles(
+            system, config, {**PC_DEFAULT_OVERRIDES, **config.system_overrides.get(system, {})})
+        for path, title in review_titles(system, proposals, interactive=False).items():
+            titles.setdefault(title, path)
+    setup = PcSetup(system, config)
+    try:
+        database = load_database(system, config.databases_dir)
+        games = set(database.games())
+        commented_out = {name.lower() for name in database.commented_out_names()}
+    except Exception:  # noqa: BLE001 - no database yet, or a damaged one
+        games, commented_out = set(), set()
+    ignored = sorted(t for t in titles if t not in games and config.is_ignored(t, system))
+    found = {title: path for title, path in titles.items() if title not in ignored}
+    in_use = setup.in_use(found, games)
+    found = {title: path for title, path in found.items() if title not in in_use}
+    kept = {game for game in games - set(found) if setup.keeps(game)}
+    return WheelScan(
+        setup, games, found, ignored, in_use, {t for t in found if t.lower() in commented_out}, kept,
+        sorted(games - set(found) - kept) if titles else [])

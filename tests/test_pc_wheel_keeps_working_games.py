@@ -1,19 +1,21 @@
 """``add-pc-system`` and ``pc-rename`` leave the games alone that already start.
 
 Both find games by their folders, and took every other game for an uninstalled one.
-On a real cabinet, "Scan and add new games" would have removed the 725 mods of a Doom
+On a real cabinet, a scan for new games would have removed the 725 mods of a Doom
 wheel (all started by one source port) with their INIs, and written INIs over the
 hand-made settings of a Taito Type X wheel.
 """
 from __future__ import annotations
 
 import re
+import shlex
 
 import pytest
 from click.testing import CliRunner
 
 import spindoctor.config as config_mod
 from spindoctor.cli import cli
+from spindoctor.pc_setup import PcSetup, scan_wheel
 
 
 @pytest.fixture
@@ -89,7 +91,7 @@ def test_mods_started_by_one_program_stay_on_the_wheel(wheel):
 
 
 def test_a_scan_removes_no_game_unless_asked(wheel):
-    """"Scan and add new games" also took every game off the wheel whose program was gone."""
+    """A scan for new games also took every game off the wheel whose program was gone."""
     gone = f"Application={wheel.dirs['roms'] / wheel.system / 'Gone' / 'game.exe'}\nParameters=-full"
     wheel(["New/New.exe"], ["Gone"], {"Gone": gone, "Leftover": gone})
     before = wheel.own()
@@ -198,6 +200,66 @@ def test_an_ignored_game_is_not_put_back_by_a_scan(wheel):
     wheel.invoke(["ignore", "add", "--system", wheel.system, "Removed"], 0)
     assert "Removed: on the ignore list" in wheel.run("add-pc-system", "--apply")
     assert wheel.games() == ["New"] and list(wheel.own()) == ["New"]
+
+
+def test_removing_several_games_is_one_save_or_none(wheel):
+    gone = f"Application={wheel.dirs['roms'] / 'x.exe'}"
+    wheel(["One/One.exe"], ["One", "Two", "Three", "Four"], {name: gone for name in ("One", "Two", "Four")})
+    remove = ["game", "remove", "--system", wheel.system, "--remove-pclauncher"]
+    said = wheel.invoke([*remove, "One", "Tow", "--apply"], 1)
+    assert "Game not found: Tow" in said and "Nothing was removed" in said
+    said = wheel.invoke([*remove, "One", "Two", "Three"], 0)
+    assert all(name in said for name in ("#1 One", "#2 Two", "#3 Three"))
+    assert said.count("would delete, after a backup") == 2
+    assert wheel.games() == ["Four", "One", "Three", "Two"] and sorted(wheel.own()) == ["Four", "One", "Two"]
+
+    said = wheel.invoke([*remove, "One", "Two", "Three", "--apply"], 0)
+    assert wheel.games() == ["Four"] and sorted(wheel.own()) == ["Four"]
+    assert said.count("Saved:") == 1 and len(list(wheel.dirs["backups"].rglob("*.ini*"))) == 2
+    # What it tells you to run works, for all of them at once.
+    command = re.search(r'spindoctor (ignore add --system "Wheel" .*?)  ?\(GUI', said).group(1)
+    wheel.invoke(shlex.split(command), 0)
+    assert [n for n in ("One", "Two", "Three", "Four") if config_mod.load_config().is_ignored(n, wheel.system)] == [
+        "One", "Two", "Three"]
+
+
+def test_the_scan_the_window_shows_is_the_one_the_command_makes(wheel):
+    """Games names what is new and what is gone, and asks before the gone ones go."""
+    wheel(["New/New.exe", "Left Out/Left Out.exe", "Here/Here.exe"], ["Here", "Gone", "Steam Game"],
+          {"Gone": "Application=" + str(wheel.dirs["roms"] / "nope.exe"), "Steam Game": "SteamID=1234"})
+    wheel.invoke(["ignore", "add", "--system", wheel.system, "Left Out"], 0)
+    scan = scan_wheel(wheel.system, config_mod.load_config())
+    assert (scan.new, scan.gone, scan.kept, scan.ignored) == (["New"], ["Gone"], {"Steam Game"}, ["Left Out"])
+    said = wheel.run("add-pc-system", "--remove-missing")
+    assert re.findall(r"would (add|remove \(stale\)): (\w+)", said) == [("add", "New"), ("remove (stale)", "Gone")]
+    wheel.run("add-pc-system", "--remove-missing", "--apply")
+    scan = scan_wheel(wheel.system, config_mod.load_config())
+    assert (scan.new, scan.gone) == ([], [])
+
+    # Its drive isn't connected: that says nothing about the games.
+    (wheel.dirs["roms"] / wheel.system).rename(wheel.dirs["roms"] / "elsewhere")
+    assert scan_wheel(wheel.system, config_mod.load_config()).gone == []
+
+
+def test_a_pc_wheel_set_up_without_spindoctor_is_scanned_like_the_command_does(wheel):
+    """Its file types aren't saved before the first scan."""
+    wheel(["New/New.exe"], ["Steam Game"], {"Steam Game": "SteamID=1234"})
+    cfg = config_mod.load_config()
+    cfg.system_overrides = {}
+    config_mod.save_config(cfg)
+    config_mod.reset_override_cache()
+    assert scan_wheel(wheel.system, config_mod.load_config()).new == ["New"]
+
+
+@pytest.mark.parametrize("default, games_ini, starts", [
+    ("PCLauncher", "", True), ("RetroArch", "", False),
+    ("RetroArch", "[Port]\nEmulator=PCLauncher\n", True), ("RetroArch", "[Port]\nEmulator=Nestopia\n", False)])
+def test_a_wheel_starts_pc_games_when_any_game_on_it_does(wheel, default, games_ini, starts):
+    wheel([], ["Port"])
+    settings = wheel.dirs["rl"] / "Settings" / wheel.system
+    (settings / "Emulators.ini").write_text(f"[ROMS]\nDefault_Emulator={default}\n", encoding="utf-8")
+    (settings / "Games.ini").write_text(games_ini, encoding="utf-8")
+    assert PcSetup(wheel.system, config_mod.load_config()).starts_programs() is starts
 
 
 def test_apply_fix_on_the_folder_of_a_renamed_game_fixes_that_game(wheel):

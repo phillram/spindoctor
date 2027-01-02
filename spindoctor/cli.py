@@ -7511,20 +7511,22 @@ def _without_rom_extension(name: str) -> str:
 
 
 @ignore_group.command("add")
-@click.argument("game_name")
+@click.argument("game_names", metavar="GAME_NAME...", nargs=-1, required=True)
 @_single_system_option("--system", "-s", default="_global",
               help="System name, or _global for all systems (default: _global).")
-def ignore_add(game_name: str, system: str):
-    """Add a game to the ignore list.
+def ignore_add(game_names: tuple, system: str):
+    """Add one or more games to the ignore list.
 
     GAME_NAME is the name in the wheel, or the ROM's file name.
     """
     config = _cfg()
-    game_name = _without_rom_extension(game_name)
-    config.add_ignore(game_name, system)
+    names = [_without_rom_extension(name) for name in game_names]
+    for name in names:
+        config.add_ignore(name, system)
     save_config(config)
     label = "globally" if system == "_global" else f"for [cyan]{system}[/cyan]"
-    console.print(f"[green]✓[/green] Ignoring [yellow]{game_name}[/yellow] {label}.")
+    for name in names:
+        console.print(f"[green]✓[/green] Ignoring [yellow]{name}[/yellow] {label}.")
 
 
 @ignore_group.command("remove")
@@ -17152,21 +17154,11 @@ def _print_dl_result(slot: str, r) -> None:
 
 # ─── add-pc-system / pc-rename ────────────────────────────────────────────────
 
-# Default overrides for a brand-new PC/Windows/Steam library.  Writes
-# settings.json so every other code path (audit, scraper, organize,
-# rocketlauncher) immediately treats the system like a PC library.
-PC_DEFAULT_OVERRIDES: dict = {
-    "rom_extensions": [".exe", ".lnk", ".url", ".bat"],
-    "layout": "flat",
-    "emulator": "PCLauncher",
-    "recursive_scan": True,
-    "title_strategy": "smart",
-}
-
-
 def _ensure_pc_overrides(config: Config, system_name: str) -> dict:
     """Merge PC defaults into ``system_overrides[system_name]`` (preserves
     existing user-set keys) and persist.  Returns the merged entry."""
+    from .pc_setup import PC_DEFAULT_OVERRIDES
+
     overrides = dict(config.system_overrides)
     entry = dict(overrides.get(system_name, {}))
     for k, v in PC_DEFAULT_OVERRIDES.items():
@@ -17180,6 +17172,7 @@ def _ensure_pc_overrides(config: Config, system_name: str) -> dict:
 def _why_not_a_pc_system(system_name: str, config: Config) -> str:
     """What makes *system_name* a ROM system, or "" when the PC settings are safe for it."""
     from .config import get_rom_extensions
+    from .pc_setup import PC_DEFAULT_OVERRIDES
     from .rocketlauncher import EMULATOR_MAP, _read_system_default_emulator
 
     pc_types = {*PC_DEFAULT_OVERRIDES["rom_extensions"], ".ini"}
@@ -17225,25 +17218,6 @@ def _why_not_a_pc_system(system_name: str, config: Config) -> str:
 
         roms = {name: file for name, file in roms.items() if name in wheel and not has_program(file)}
     return f"its folder holds ROM files, such as {min(roms.values())}." if roms else ""
-
-
-def _propose_pc_titles(
-    system_name: str,
-    config: Config,
-) -> list[tuple[Path, str]]:
-    """Return ``(path, proposed_title)`` pairs for the system's ROM folder.
-
-    Delegates to ``scan_roms`` so the same one-per-folder deduplication,
-    web-URL filtering, and "Launch " shortcut filtering that apply to
-    ``update-db`` also apply here.
-    """
-    from .audit import scan_roms
-
-    roms = scan_roms(system_name, Path(config.roms_dir))
-    return sorted(
-        [(info.path, info.name) for info in roms.values()],
-        key=lambda x: x[1].lower(),
-    )
 
 
 def _note_live_stale_inis(live_dir: Path, expected_stems: set, setup) -> None:
@@ -17353,6 +17327,7 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
       spindoctor add-pc-system "Steam Games" --no-rename --no-pclauncher --apply
     """
     from .config import reset_override_cache
+    from .pc_setup import PC_DEFAULT_OVERRIDES, scan_wheel
 
     _check_system_name(system_name)
     config = _checked_cfg()
@@ -17439,12 +17414,14 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
 
     # 3. Title review + DB build ─────────────────────────────────────────────
     console.print("\n[blue bold]4. Title review + games database[/blue bold]")
-    proposals = _propose_pc_titles(system_name, config)
+    from .pc_titles import propose_titles
+
+    proposals = propose_titles(system_name, config)
     if not proposals:
         rom_dir = Path(config.roms_dir) / system_name
         console.print(
             f"  [yellow]No game files found under {rom_dir} — drop installs/shortcuts in and run this "
-            "again (GUI: Scan and add new games). That also writes the RocketLauncher settings the "
+            "again (GUI: Scan for new and missing games). That also writes the RocketLauncher settings the "
             "system needs to start its games.[/yellow]"
         )
         return
@@ -17490,22 +17467,13 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
         console.print("  [yellow]No titles accepted — nothing to write.[/yellow]")
         return
 
-    # A game on the wheel that isn't among the folders found is gone only when its
-    # program is: see PcSetup.
-    from .pc_setup import PcSetup
-    setup = PcSetup(system_name, config)
-    try:
-        wheel_games = set(load_database(system_name, config.databases_dir).games())
-    except Exception:  # noqa: BLE001 — no database yet
-        wheel_games = set()
-    for title in sorted(t for t in by_title if t not in wheel_games and config.is_ignored(t, system_name)):
+    scan = scan_wheel(system_name, config, by_title)
+    setup, wheel_games, by_title = scan.setup, scan.wheel_games, scan.titles
+    for title in scan.ignored:
         console.print(f"  [dim]· {escape(title)}: on the ignore list, left out[/dim]")
-        del by_title[title]
-    for title, game in sorted(setup.in_use(by_title, wheel_games).items()):
+    for title, game in sorted(scan.in_use.items()):
         console.print(f"  [dim]· {escape(title)}: not a new game, {escape(game)} uses its folder[/dim]")
-        del by_title[title]
-    kept_games = {g for g in wheel_games - set(by_title) if setup.keeps(g)}
-    gone_titles = sorted(wheel_games - set(by_title) - kept_games)
+    kept_games, gone_titles = scan.kept, scan.gone
     stale_titles = gone_titles if remove_missing else []
 
     console.print(f"  [green]+[/green] {len(by_title)} title(s) accepted")
@@ -17519,7 +17487,7 @@ def add_pc_system(system_name, rename, no_interactive, no_menu, no_system_media,
             console.print(f"    [dim]· {escape(title)}[/dim]")
     _warn_zero_names(system_name, by_title)
     # A title whose <game> entry is commented out stays hidden, as in update-db.
-    hidden_titles = set(_commented_out_in(config, system_name, by_title))
+    hidden_titles = scan.hidden
 
     # Verbose: resolve executables + diff against current DB before any writes.
     if verbose:
@@ -17797,7 +17765,9 @@ def pc_rename(system_name, no_pclauncher, overwrite_pclauncher, no_interactive,
     The INI write is dry-run by default — re-run with --apply to commit.
     """
     config = _checked_cfg()
-    proposals = _propose_pc_titles(system_name, config)
+    from .pc_titles import propose_titles
+
+    proposals = propose_titles(system_name, config)
     if not proposals:
         rom_dir = Path(config.roms_dir) / system_name
         console.print(f"[yellow]No game files found under {rom_dir}.[/yellow]")
@@ -18023,7 +17993,7 @@ def pc_fix_exe(system_name, game, exe_path, list_candidates, apply_changes):
         if not game_dir.is_dir():
             console.print(
                 f"[red]Game folder not found:[/red] {escape(str(game_dir))}\n"
-                "Use [cyan]--exe[/cyan] (GUI: Browse) to pick the program yourself, "
+                "Use [cyan]--exe[/cyan] (GUI: Games > Change how it starts) to pick the program yourself, "
                 "or check that roms_dir / system_name / game matches your layout."
             )
             raise SystemExit(1)
@@ -18031,7 +18001,7 @@ def pc_fix_exe(system_name, game, exe_path, list_candidates, apply_changes):
         if new_exe is None:
             console.print(
                 f"[red]No suitable .exe found in:[/red] {escape(str(game_dir))}\n"
-                "Use [cyan]--exe[/cyan] (GUI: Browse) to pick the program yourself."
+                "Use [cyan]--exe[/cyan] (GUI: Games > Change how it starts) to pick the program yourself."
             )
             raise SystemExit(1)
 
@@ -20920,8 +20890,8 @@ def game_list_cmd(system, verbose):
 
 
 @game_group.command("remove")
-@_single_system_option("--system", "-s", required=True, help="System to remove the game from.")
-@click.argument("game_name")
+@_single_system_option("--system", "-s", required=True, help="System to remove the games from.")
+@click.argument("game_names", metavar="GAME_NAME...", nargs=-1, required=True)
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Commit the removal. Without this flag, dry-run only.")
 @click.option("--verbose", "-v", is_flag=True,
@@ -20933,25 +20903,26 @@ def game_list_cmd(system, verbose):
 @click.option("--output-dir", type=click.Path(), default=None,
               help="Write the edited DB into <output-dir>/Databases/<system>/ "
                    "instead of the live HyperSpin tree.")
-def game_remove_cmd(system, game_name, apply_changes, verbose, remove_pclauncher, output_dir):
-    """Remove a specific game from a system's wheel database.
+def game_remove_cmd(system, game_names, apply_changes, verbose, remove_pclauncher, output_dir):
+    """Remove one or more games from a system's wheel database.
 
-    Removes the <game> entry from the system XML.  The ROM and media files
-    are NOT deleted — use this when you want the game gone from the wheel
-    but keep the files on disk.  update-db and add-pc-system add a game
-    whose files are there again, unless it is on the ignore list
-    (spindoctor ignore add).
+    Removes the <game> entries from the system XML, in one save.  The ROM
+    and media files are NOT deleted — use this when you want the games gone
+    from the wheel but keep the files on disk.  update-db and add-pc-system
+    add a game whose files are there again, unless it is on the ignore list
+    (spindoctor ignore add).  A name that isn't on the wheel stops it before
+    anything is removed.
 
     For PC systems (those that use per-game PCLauncher INIs) pass
-    --remove-pclauncher to also delete the matching INI from
-    Modules/PCLauncher/<system>/<game>.ini.  Without this flag the INI is
-    left on disk and RocketLauncher will still find the game on next scan.
+    --remove-pclauncher to also delete the matching INIs from
+    Modules/PCLauncher/<system>/<game>.ini.  Without this flag the INIs are
+    left on disk and RocketLauncher will still find the games on next scan.
 
     \b
     Examples:
       spindoctor game remove --system "Nintendo 64" "1080 Snowboarding"
       spindoctor game remove --system MAME "1942" --apply
-      spindoctor game remove --system MAME "1942" --apply --verbose
+      spindoctor game remove --system MAME "1942" "1943" --apply --verbose
       spindoctor game remove --system "PC Games" "Peglin" --remove-pclauncher --apply
     """
     config = _checked_cfg()
@@ -20959,32 +20930,36 @@ def game_remove_cmd(system, game_name, apply_changes, verbose, remove_pclauncher
     _print_dry_run(apply_changes)
 
     db = _wheel_to_edit(system, config)
-    game = db.get(game_name)
-    if game is None:
-        console.print(f"[red]Game not found:[/red] {escape(game_name)} in {escape(system)}")
+    names = list(dict.fromkeys(game_names))
+    missing = [name for name in names if db.get(name) is None]
+    if missing:
+        for name in missing:
+            console.print(f"[red]Game not found:[/red] {escape(name)} in {escape(system)}")
+        if len(names) > 1:
+            console.print("[red]Nothing was removed.[/red]")
         raise SystemExit(1)
 
-    # Determine position for verbose output.
-    games_ordered = list(db.iter_xml_order())
-    position = next((i + 1 for i, g in enumerate(games_ordered) if g.name == game_name), "?")
+    positions = {g.name: i for i, g in enumerate(db.iter_xml_order(), 1)}
 
     console.print(f"\n[blue bold]{system}[/blue bold]")
     console.print(f"  [dim]Database:[/dim] {db.xml_path}")
 
-    if verbose:
-        console.print(
-            f"\n  [red]−[/red] #{position}  {escape(game.name)}\n"
-            f"      [dim]Description:[/dim] {escape(game.description)}\n"
-            f"      [dim]Year:[/dim] {escape(game.year)}  "
-            f"[dim]Manufacturer:[/dim] {escape(game.manufacturer)}  "
-            f"[dim]Genre:[/dim] {escape(game.genre)}  "
-            f"[dim]Enabled:[/dim] {escape(game.enabled)}"
-        )
-    else:
-        console.print(f"  [red]−[/red] #{position}  {escape(game_name)}")
+    for name in names:
+        game, position = db.get(name), positions.get(name, "?")
+        if verbose:
+            console.print(
+                f"\n  [red]−[/red] #{position}  {escape(game.name)}\n"
+                f"      [dim]Description:[/dim] {escape(game.description)}\n"
+                f"      [dim]Year:[/dim] {escape(game.year)}  "
+                f"[dim]Manufacturer:[/dim] {escape(game.manufacturer)}  "
+                f"[dim]Genre:[/dim] {escape(game.genre)}  "
+                f"[dim]Enabled:[/dim] {escape(game.enabled)}"
+            )
+        else:
+            console.print(f"  [red]−[/red] #{position}  {escape(name)}")
 
-    # Resolve the PCLauncher INI path (only if --remove-pclauncher was passed).
-    pclauncher_ini: "Optional[Path]" = None
+    # Resolve the PCLauncher INI paths (only if --remove-pclauncher was passed).
+    pclauncher_inis: "list[Path]" = []
     if remove_pclauncher and output_dir:
         console.print(
             "  [dim]--output-dir stages the database only; the live PCLauncher INI is preserved.[/dim]"
@@ -20993,15 +20968,15 @@ def game_remove_cmd(system, game_name, apply_changes, verbose, remove_pclauncher
         rl_dir = getattr(config, "rocketlauncher_dir", "") or ""
         if rl_dir:
             from .rocketlauncher import _win_safe_stem
-            stem = _win_safe_stem(game_name)
-            candidate = Path(rl_dir) / "Modules" / "PCLauncher" / system / f"{stem}.ini"
-            if candidate.exists():
-                pclauncher_ini = candidate
-                console.print(f"  [dim]PCLauncher INI:[/dim] {pclauncher_ini}")
-            else:
-                console.print(
-                    f"  [dim]PCLauncher INI:[/dim] {candidate} [dim](not found — skipped)[/dim]"
-                )
+            for name in names:
+                candidate = Path(rl_dir) / "Modules" / "PCLauncher" / system / f"{_win_safe_stem(name)}.ini"
+                if not candidate.exists():
+                    console.print(
+                        f"  [dim]PCLauncher INI:[/dim] {candidate} [dim](not found — skipped)[/dim]"
+                    )
+                elif candidate not in pclauncher_inis:
+                    pclauncher_inis.append(candidate)
+                    console.print(f"  [dim]PCLauncher INI:[/dim] {candidate}")
         else:
             console.print(
                 "  [yellow]--remove-pclauncher ignored:[/yellow] "
@@ -21009,29 +20984,39 @@ def game_remove_cmd(system, game_name, apply_changes, verbose, remove_pclauncher
             )
 
     if apply_changes:
-        db.remove_game(game_name)
+        for name in names:
+            db.remove_game(name)
         saved = _save_system_db(db, config, system, output_dir)
         console.print(f"  [green]Saved:[/green] {saved}")
-        if pclauncher_ini is not None:
+        left = False
+        for ini in pclauncher_inis:
             try:
-                kept = _generate_config_backup(pclauncher_ini, config)
+                kept = _generate_config_backup(ini, config)
                 console.print(f"  [dim]↳ Backed up first: {escape(str(kept))}[/dim]")
-                pclauncher_ini.unlink()
+                ini.unlink()
             except OSError as exc:
-                err_console.print(f"  [red]Could not delete {escape(str(pclauncher_ini))}:[/red] {escape(str(exc))}")
-                sys.exit(1)
-            console.print(f"  [green]Deleted:[/green] {pclauncher_ini}")
+                err_console.print(f"  [red]Could not delete {escape(str(ini))}:[/red] {escape(str(exc))}")
+                left = True
+                continue
+            console.print(f"  [green]Deleted:[/green] {ini}")
+        if left:
+            sys.exit(1)
     else:
         console.print("  [dim](dry run — pass --apply to write)[/dim]")
-        if pclauncher_ini is not None:
-            console.print(f"  [dim]would delete, after a backup:[/dim] {pclauncher_ini}")
-    if not config.is_ignored(game_name, system):
+        for ini in pclauncher_inis:
+            console.print(f"  [dim]would delete, after a backup:[/dim] {ini}")
+    come_back = [name for name in names if not config.is_ignored(name, system)]
+    if come_back:
+        whose, it, them = (("the game's", "it", "it") if len(come_back) == 1
+                           else ("the games'", "them", "them"))
         console.print(
-            "  If the game's files are still there, the next update-db (GUI: New ROMs on Metadata & Media) or "
-            "add-pc-system (GUI: Scan and add new games) puts it back on the wheel. To keep it off, run:"
+            f"  If {whose} files are still there, the next update-db (GUI: New ROMs on Metadata & Media) or "
+            f"add-pc-system (GUI: Scan for new and missing games) puts {it} back on the wheel. "
+            f"To keep {them} off, run:"
         )
-        end = "-- " if game_name.startswith("-") else ""
-        console.print(f'  [cyan]spindoctor ignore add --system "{escape(system)}" {end}"{escape(game_name)}"[/cyan]'
+        end = "-- " if any(name.startswith("-") for name in come_back) else ""
+        quoted = " ".join(f'"{escape(name)}"' for name in come_back)
+        console.print(f'  [cyan]spindoctor ignore add --system "{escape(system)}" {end}{quoted}[/cyan]'
                       "  (GUI: Maintenance > Ignored games)", soft_wrap=True)
 
 

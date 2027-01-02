@@ -222,6 +222,7 @@ def _gui(monkeypatch, tmp_path, apply_changes=True):
     app._global_apply_var = SimpleNamespace(get=lambda: apply_changes)
     app.messagebox = SimpleNamespace(askyesno=lambda *_a, **_k: True)
     app._proc, app._run_history = None, []
+    app._mm_loaded, app._mm_dirty, app._mm_problem, app._ws_rows, app._ws_pending = [], False, "", [], {}
     app._mm_repopulate_tree = app._refresh_logs_tab = lambda: None
     app._set_status = app._append_output = app._flash_status = app.said.append
     app._run_background = lambda work, done, _failed: done(work())

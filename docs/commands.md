@@ -282,7 +282,7 @@ Options: `--help`.
 - `game move GAME_NAME POSITION`: Move a game to a specific position in the wheel order. Options: `--system/-s`, `--apply`, `--verbose/-v`, `--output-dir`, `--help`.
 - `game move-down GAME_NAME`: Move a game down one position in the wheel order. Options: `--system/-s`, `--apply`, `--verbose/-v`, `--output-dir`, `--help`.
 - `game move-up GAME_NAME`: Move a game up one position in the wheel order. Options: `--system/-s`, `--apply`, `--verbose/-v`, `--output-dir`, `--help`.
-- `game remove GAME_NAME`: Remove a specific game from a system's wheel database. Options: `--system/-s`, `--apply`, `--verbose/-v`, `--remove-pclauncher`, `--output-dir`, `--help`.
+- `game remove GAME_NAME...`: Remove one or more games from a system's wheel database. Options: `--system/-s`, `--apply`, `--verbose/-v`, `--remove-pclauncher`, `--output-dir`, `--help`.
 - `game save-order`: Save a custom game order to a system's wheel database. Options: `--system/-s`, `--order-file`, `--apply`, `--output-dir`, `--help`.
 - `game sort`: Sort all games in a system's wheel database alphabetically. Options: `--system/-s`, `--by`, `--apply`, `--verbose/-v`, `--output-dir`, `--help`.
 
@@ -318,7 +318,7 @@ Manage per-system and global ignore lists.
 
 Options: `--help`.
 
-- `ignore add GAME_NAME`: Add a game to the ignore list. Options: `--system/-s`, `--help`.
+- `ignore add GAME_NAME...`: Add one or more games to the ignore list. Options: `--system/-s`, `--help`.
 - `ignore clear`: Clear ignore list entries. Options: `--system/-s`, `--yes`, `--help`.
 - `ignore list`: List all ignored games. Options: `--system/-s`, `--help`.
 - `ignore remove GAME_NAME...`: Remove games from the ignore list. Options: `--system/-s`, `--help`.

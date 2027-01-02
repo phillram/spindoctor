@@ -339,161 +339,295 @@ def test_a_file_that_cant_be_read_is_reported_and_left(cabinet, monkeypatch):
     assert ws.read_text(cabinet["nes"].read_text(encoding="utf-8")).mode == "first"
 
 
-# ── the GUI: Systems → Where wheels start ─────────────────────────────────────
+# ── the GUI: Starts on, in the list on Systems ────────────────────────────────
+
+@pytest.fixture
+def systems(cabinet, monkeypatch):
+    """The Systems page over *cabinet*. ``ran`` has the commands, which the CLI runs here."""
+    from tests.test_gui import _build_gui_for_test
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    monkeypatch.setattr(app, "_run_background", lambda work, done, _error: done(work()))
+    app.ran = []
+
+    def run(_binary, args, on_complete=None):
+        app.ran.append(list(args))
+        rc = _run(*args).exit_code
+        if on_complete is not None:
+            on_complete(rc)
+        return True
+    monkeypatch.setattr(app, "_run_cli", run)
+    app.root.update()                       # the startup checks pick their page first
+    app._refresh_systems()
+    app._select_page("Systems")
+    app.root.update()
+    yield app
+    app.root.destroy()
+
 
 def _table(app):
-    return [tuple(app._ws_tree.item(i, "values")) for i in app._ws_tree.get_children()]
+    """(system, starts on) for each row."""
+    return [(app._mm_tree.set(i, "system"), app._mm_tree.set(i, "start")) for i in app._mm_tree.get_children()]
 
 
-def test_gui_table_shows_and_sets_where_wheels_start(cabinet, monkeypatch):
-    from tests.test_gui import _build_gui_for_test
-
-    app, _tk = _build_gui_for_test(monkeypatch)
-    monkeypatch.setattr(app, "_run_background", lambda work, done, _error: done(work()))
-    try:
-        app._ws_refresh()
-        tree = app._ws_tree
-        assert _table(app) == [(NES, "a random game"), ("Sega Genesis", "the last game it was on"),
-                               ("No Settings Wheel", "no settings file")]
-        assert app._ws_summary_var.get() == (
-            "3 wheels on the main menu: 1 last game, 1 random, 1 no settings file")
-
-        # Start on follows the selection's setting, and keeps its value when
-        # the selected wheels differ.
-        tree.selection_set("0")
-        app._ws_on_select()
-        assert app._ws_mode_var.get() == "Random game"
-        tree.selection_set("1")
-        app._ws_on_select()
-        assert app._ws_mode_var.get() == "Last game it was on"
-        assert app._ws_summary_var.get().endswith(". 1 selected.")
-        tree.selection_set("0", "1", "2")
-        app._ws_on_select()
-        assert app._ws_mode_var.get() == "Last game it was on"
-
-        ran = []
-        monkeypatch.setattr(app, "_run_cli",
-                            lambda _bin, args, on_complete=None: ran.append((list(args), on_complete)))
-        # Apply changes off: a dry run, no question; a wheel with no settings
-        # file is left out.
-        app._ws_mode_var.set("First game")
-        app._ws_apply(all_wheels=False)
-        assert ran[-1][0] == ["wheel-start", "-s", NES, "-s", "Sega Genesis", "--set", "first"]
-        app._ws_apply(all_wheels=True)
-        assert ran[-1][0] == ["wheel-start", "--all", "--set", "first"]
-
-        # Apply changes on: it asks first, and No runs nothing.
-        app._global_apply_var.set(True)
-        asked = []
-        monkeypatch.setattr(app.messagebox, "askyesno", lambda _t, msg: asked.append(msg) or False)
-        app._ws_apply(all_wheels=True)
-        assert len(ran) == 2
-        assert "every wheel on the main menu" in asked[-1] and "the first game" in asked[-1]
-        monkeypatch.setattr(app.messagebox, "askyesno", lambda _t, msg: asked.append(msg) or True)
-        app._ws_apply(all_wheels=False)
-        assert "2 wheels" in asked[-1]
-        args, done = ran[-1]
-        assert args == ["wheel-start", "-s", NES, "-s", "Sega Genesis", "--set", "first", "--apply"]
-
-        # What it runs writes the files; when it finishes the table is read
-        # again, with the same wheels selected.
-        assert _run(*args).exit_code == 0
-        done(0)
-        assert _table(app) == [(NES, "the first game"), ("Sega Genesis", "the first game"),
-                               ("No Settings Wheel", "no settings file")]
-        assert set(tree.selection()) == {"0", "1", "2"}
-        assert app._ws_summary_var.get().startswith(
-            "3 wheels on the main menu: 2 first game, 1 no settings file")
-
-        # Nothing to run without a choice, or with only wheels that have no
-        # settings file selected.
-        prompts = []
-        monkeypatch.setattr(app, "_flash_validation", prompts.append)
-        app._ws_mode_var.set("")
-        app._ws_apply(all_wheels=True)
-        assert "Start on" in prompts[-1]
-        app._ws_mode_var.set("Random game")
-        tree.selection_set("2")
-        app._ws_apply(all_wheels=False)
-        assert "No settings file" in prompts[-1] and "No Settings Wheel" in prompts[-1]
-        tree.selection_set()
-        app._ws_apply(all_wheels=False)
-        assert "Select one or more wheels" in prompts[-1] and len(ran) == 3
-    finally:
-        app.root.destroy()
+def _note(app):
+    return str(app._mm_note.cget("text"))
 
 
-def test_gui_keeps_a_start_on_that_was_picked(cabinet, monkeypatch):
-    from tests.test_gui import _build_gui_for_test
+def test_gui_table_shows_and_sets_where_wheels_start(systems, cabinet, monkeypatch):
+    app = systems
+    assert _table(app) == [(NES, "Random game"), ("Sega Genesis", "Last game it was on"),
+                           ("Search", "–"), ("No Settings Wheel", "No settings file")]
 
-    app, _tk = _build_gui_for_test(monkeypatch)
-    try:
-        app._ws_refresh(app._ws_read(config_mod.load_config()))
-        box = next(w for w in _below(app.root) if str(w.cget("textvariable") if "textvariable" in w.keys() else "")
-                   == str(app._ws_mode_var))
-        app._ws_mode_var.set("First game")
-        box.event_generate("<<ComboboxSelected>>")
-        app._ws_tree.selection_set("0")     # starts on a random game
-        app._ws_on_select()
-        assert app._ws_mode_var.get() == "First game"
+    # Nothing is written before Save changes. What can't be set is named.
+    prompts = []
+    monkeypatch.setattr(app, "_flash_validation", prompts.append)
+    app._ws_choose("first")
+    assert "Pick one or more systems" in prompts[-1]
+    app._mm_pick_all()
+    app._ws_choose("first")
+    assert "Search and No Settings Wheel" in prompts[-1]
+    assert _table(app)[:2] == [(NES, "First game, not saved"), ("Sega Genesis", "First game, not saved")]
+    assert app.ran == [] and _note(app) == "2 unsaved changes"
+    app._mm_pick_rows(["Sega Genesis"])
+    app._ws_choose("last")                  # what it is now: nothing to save for it
+    assert _note(app) == "1 unsaved change"
+    app._ws_choose("random")
 
-        # Written, it is no longer a pending choice: Start on follows the table again.
-        monkeypatch.setattr(app, "_run_cli", lambda _bin, _args, on_complete: on_complete(0))
-        monkeypatch.setattr(app.messagebox, "askyesno", lambda *_a: True)
-        for apply, shown in ((False, "First game"), (True, "Last game it was on")):
-            app._global_apply_var.set(apply)
-            app._ws_apply(all_wheels=False)
-            app._ws_tree.selection_set("1")
-            app._ws_on_select()
-            assert app._ws_mode_var.get() == shown
-            app._ws_tree.selection_set("0")
-            app._ws_on_select()
-    finally:
-        app.root.destroy()
+    # Apply changes off: a preview, no question, and the choices stay.
+    app._mm_save()
+    assert app.ran == [["wheel-start", "-s", NES, "--set", "first"],
+                       ["wheel-start", "-s", "Sega Genesis", "--set", "random"]]
+    assert _note(app) == "2 unsaved changes" and cabinet["nes"].read_bytes() == NES_INI
+
+    # Apply changes on: it asks first, and No runs nothing.
+    app._global_apply_var.set(True)
+    asked = []
+    monkeypatch.setattr(app.messagebox, "askyesno", lambda _t, msg: asked.append(msg) or False)
+    app._mm_save()
+    assert len(app.ran) == 2
+    assert f"the first game: {NES}" in asked[-1] and "a random game: Sega Genesis" in asked[-1]
+    assert "Close HyperSpin first" in asked[-1]
+    monkeypatch.setattr(app.messagebox, "askyesno", lambda *_a: True)
+    app._mm_save()
+    assert app.ran[2:] == [step + ["--apply"] for step in app.ran[:2]]
+    assert _table(app)[:2] == [(NES, "First game"), ("Sega Genesis", "Random game")]
+    assert _note(app) == "" and app._unsaved_changes() == []
 
 
-def _below(widget):
-    for child in widget.winfo_children():
-        yield child
-        yield from _below(child)
+def test_gui_keeps_a_start_that_could_not_be_saved(systems, cabinet, monkeypatch):
+    app = systems
+    monkeypatch.setattr(app.messagebox, "askyesno", lambda *_a: True)
+    monkeypatch.setattr(ws, "hyperspin_running", lambda: True)
+    app._global_apply_var.set(True)
+    app._mm_pick_rows([NES])
+    app._ws_choose("first")
+    app._mm_save()
+    assert app.ran and cabinet["nes"].read_bytes() == NES_INI
+    assert _table(app)[0] == (NES, "First game, not saved")
 
 
-def test_gui_reads_where_wheels_start_off_the_tk_thread(cabinet, monkeypatch):
-    from tests.test_gui import _build_gui_for_test
+def test_gui_saves_the_order_and_the_starts_together(systems, cabinet, monkeypatch):
+    app = systems
+    asked = []
+    monkeypatch.setattr(app.messagebox, "askyesno", lambda _t, msg: asked.append(msg) or True)
+    app._mm_pick_rows(["Sega Genesis"])
+    app._mm_move_up()
+    app._mm_toggle_visible()
+    app._ws_choose("first")
+    assert _note(app) == "3 unsaved changes"
+    app._global_apply_var.set(True)
+    app._mm_save()
+    assert len(asked) == 1 and "Main Menu.xml" in asked[0] and "the first game: Sega Genesis" in asked[0]
+    menu = (cabinet["hs"] / "Databases" / "Main Menu" / "Main Menu.xml").read_text(encoding="utf-8")
+    assert menu.index("Sega Genesis") < menu.index(NES) and 'enabled="False"' in menu
+    assert ws.read_text(cabinet["genesis"].read_text(encoding="utf-8")).mode == "first"
+    assert _note(app) == ""
 
-    app, _tk = _build_gui_for_test(monkeypatch)
+
+def test_gui_undo_takes_back_every_change(systems, monkeypatch):
+    app = systems
+    before = _table(app)
+    app._mm_pick_rows(["Sega Genesis"])
+    app._mm_move_up()
+    app._mm_toggle_visible()
+    app._ws_choose("first")
+    asked = []
+    monkeypatch.setattr(app.messagebox, "askyesno", lambda _t, msg: asked.append(msg) or len(asked) > 1)
+    app._mm_undo()
+    assert "3 changes" in asked[0] and _note(app) == "3 unsaved changes"
+    app._mm_undo()
+    assert _table(app) == before and _note(app) == ""
+    assert {app._mm_tree.set(i, "visible") for i in app._mm_tree.get_children()} == {"Yes"}
+
+
+def test_gui_keeps_unsaved_changes_over_a_page_switch_and_a_refresh(systems, cabinet):
+    app = systems
+    app._mm_pick_rows([NES])
+    app._mm_move_down()
+    app._mm_toggle_visible()
+    app._ws_choose("first")
+    changed = _table(app)
+    menu = cabinet["hs"] / "Databases" / "Main Menu" / "Main Menu.xml"
+    menu.write_text(MAIN_MENU.replace("</menu>", '  <game name="New Wheel"/>\n</menu>')
+                    .replace('  <game name="No Settings Wheel"/>\n', ""), encoding="utf-8")
+    app._select_page("Setup")
+    app.root.update()
+    app._select_page("Systems")
+    app.root.update()
+    # Added and taken off elsewhere: in the list too, without losing what isn't saved.
+    assert changed[0] == ("Sega Genesis", "Last game it was on") and changed[1] == (NES, "First game, not saved")
+    assert _table(app) == changed[:-1] + [("New Wheel", "No settings file")]
+    app._reload_changed_views()
+    assert _table(app)[:3] == changed[:3] and _note(app) == "3 unsaved changes"
+    assert app._mm_picked() == [NES]
+
+
+def test_gui_reads_where_wheels_start_off_the_tk_thread(systems, monkeypatch):
+    app = systems
     waiting = []
     monkeypatch.setattr(app, "_run_background", lambda work, done, _error: waiting.append((work, done)))
-    try:
-        app._ws_refresh()
-        assert _table(app) == []
-        app._ws_refresh()
-        (_old, show_old), (read, show) = waiting
-        show(read())
-        assert len(_table(app)) == 3
-        show_old(([], "older"))             # finished late: the newer one stays
-        assert len(_table(app)) == 3
-    finally:
-        app.root.destroy()
+    app._ws_rows = []
+    app._ws_refresh()
+    app._ws_refresh()
+    assert app._ws_rows == []
+    (_old, show_old), (read, show) = waiting
+    show(read())
+    assert _table(app)[0] == (NES, "Random game")
+    show_old(([], "older"))                 # finished late: the newer one stays
+    assert _table(app)[0] == (NES, "Random game")
 
 
-def test_gui_table_says_why_it_is_empty(cabinet, monkeypatch):
-    from tests.test_gui import _build_gui_for_test
+def test_gui_table_says_why_it_is_empty(systems, cabinet, monkeypatch):
+    app = systems
+    said = []
+    monkeypatch.setattr(app, "_report_action_error", lambda *args: said.append(args))
 
-    app, _tk = _build_gui_for_test(monkeypatch)
-    monkeypatch.setattr(app, "_run_background", lambda work, done, _error: done(work()))
-    try:
-        menu = cabinet["hs"] / "Databases" / "Main Menu" / "Main Menu.xml"
-        menu.write_text("<menu><game name=", encoding="utf-8")            # cut short
-        app._ws_refresh()
-        assert _table(app) == [] and "Can't read the main menu" in app._ws_summary_var.get()
-        menu.write_text("<menu></menu>", encoding="utf-8")
-        app._ws_refresh()
-        assert app._ws_summary_var.get() == "No wheels on the main menu."
-        cfg = config_mod.load_config()
-        cfg.hyperspin_dir = ""
-        config_mod.save_config(cfg)
-        app._ws_refresh()
-        assert "Set the HyperSpin folder in Setup first." == app._ws_summary_var.get()
-    finally:
-        app.root.destroy()
+    def empty():
+        app._systems_shown()
+        return app._mm_tree.get_children() == () and str(app._mm_table._empty.cget("text"))
+    menu = cabinet["hs"] / "Databases" / "Main Menu" / "Main Menu.xml"
+    menu.write_text("<menu><game name=", encoding="utf-8")            # cut short
+    assert "Main Menu.xml can't be read" in empty() and len(said) == 1
+    assert empty() and len(said) == 1                                   # said once, not on each visit
+    menu.write_text("<menu></menu>", encoding="utf-8")
+    assert "New system…" in empty()
+    cfg = config_mod.load_config()
+    cfg.hyperspin_dir = ""
+    config_mod.save_config(cfg)
+    assert empty() == "Set the HyperSpin folder in Setup first."
+
+
+# ── the GUI: the system picked in the list on Systems ─────────────────────────
+
+def _rest_on(app, name):
+    """Pick *name* in the list and wait as long as the page does."""
+    app._mm_pick_rows([name])
+    app.root.update()
+    if app._systems_pick_job is not None:
+        app.root.after_cancel(app._systems_pick_job)
+        app._use_picked_system(name)
+    app.root.update()
+
+
+def test_gui_the_panel_and_the_sidebar_follow_the_picked_row(systems, cabinet, monkeypatch):
+    app = systems
+    for name in (NES, "Sega Genesis", "Atari 2600"):
+        (cabinet["hs"] / "Databases" / name).mkdir(exist_ok=True)
+        (cabinet["hs"] / "Databases" / name / f"{name}.xml").write_text("<menu/>", encoding="utf-8")
+    app._refresh_systems()
+    # A system that isn't on the menu is listed below the ones that are.
+    assert _table(app)[-1] == ("Atari 2600, not on the menu", "")
+    app._mm_pick_rows(["Sega Genesis"])
+    app.root.update()
+    assert app._current_system_var.get() != "Sega Genesis"      # the arrow keys may go on
+    _rest_on(app, "Sega Genesis")
+    assert app._current_system_var.get() == app._ovr_system_var.get() == "Sega Genesis"
+    assert app._ovr_fold.title == "Settings for Sega Genesis"
+    _rest_on(app, "Atari 2600")
+    assert app._current_system_var.get() == "Atari 2600"
+    assert str(app._mm_on_menu_btn.cget("text")) == "Put on menu"
+    # And the other way around.
+    app._current_system_var.set(NES)
+    app._push_current_system()
+    app.root.update()
+    assert app._mm_picked() == [NES] and app._systems_pick_job is None
+    assert str(app._mm_on_menu_btn.cget("text")) == "Take off menu"
+    # Only on the menu, with no folders: this page's own panel alone follows it.
+    _rest_on(app, "Search")
+    assert app._ovr_system_var.get() == "Search" and app._current_system_var.get() == NES
+
+
+def test_gui_puts_systems_on_the_menu_and_takes_them_off(systems, cabinet, monkeypatch):
+    app = systems
+    (cabinet["hs"] / "Databases" / "Atari 2600").mkdir()
+    (cabinet["hs"] / "Databases" / "Atari 2600" / "Atari 2600.xml").write_text("<menu/>", encoding="utf-8")
+    app._refresh_systems()
+    asked = []
+    monkeypatch.setattr(app.messagebox, "askyesno", lambda _t, msg: asked.append(msg) or True)
+    app._global_apply_var.set(True)
+    app._mm_pick_rows(["Atari 2600"])
+    app._mm_put_on_or_take_off()
+    app._systems_shown()
+    assert app._mm_entry("Atari 2600") and "Put 'Atari 2600' on the main menu?" in asked[-1]
+    app._mm_pick_rows(["Atari 2600", "Search"])
+    app._mm_put_on_or_take_off()
+    app._systems_shown()
+    assert app.ran[-2:] == [["mainmenu", "remove", "Search", "--apply"], ["mainmenu", "remove", "Atari 2600", "--apply"]]
+    assert "Take 'Search' and 'Atari 2600' off the main menu?" in asked[-1]
+    assert app._mm_entry("Atari 2600") is None and app._mm_entry("Search") is None
+
+
+def test_gui_sorts_only_what_is_saved(systems, monkeypatch):
+    app = systems
+    prompts = []
+    monkeypatch.setattr(app, "_flash_validation", prompts.append)
+    app._mm_pick_rows([NES])
+    app._mm_move_down()
+    app._run_mainmenu_sort("alpha")
+    assert app.ran == [] and "1 unsaved change" in prompts[-1]
+    monkeypatch.setattr(app.messagebox, "askyesno", lambda *_a: True)
+    app._mm_undo()
+    app._run_mainmenu_sort("year")
+    assert app.ran == [["mainmenu", "sort", "year"]]
+
+
+def test_gui_saves_names_and_window_titles_of_a_system(systems, cabinet, monkeypatch):
+    """Only the CLI had these."""
+    app = systems
+    rl = cabinet["hs"].parent / "rl" / "Settings" / NES
+    rl.mkdir(parents=True)
+    (rl / "Emulators.ini").write_text("[ROMS]\nDefault_Emulator=Nestopia\n", encoding="utf-8")
+    cfg = config_mod.load_config()
+    cfg.rocketlauncher_dir = str(cabinet["hs"].parent / "rl")
+    config_mod.save_config(cfg)
+    _rest_on(app, NES)
+    app._load_system_override()
+    assert app._ovr_title_emulator_var.get() == "Nestopia"
+    app._ovr_launchbox_var.set("Nintendo Entertainment System; Nintendo Famicom Disk System")
+    app._ovr_libretro_var.set("Nintendo - Nintendo Entertainment System")
+    app._ovr_title_var.set("Nestopia UE")
+    assert any("window title of Nestopia" in line for line in app._unsaved_changes())
+    app._save_system_override()
+    assert app._unsaved_changes() == []
+    saved = config_mod.load_config()
+    assert saved.system_overrides[NES] == {
+        "launchbox_platform": ["Nintendo Entertainment System", "Nintendo Famicom Disk System"],
+        "libretro_system": "Nintendo - Nintendo Entertainment System"}
+    assert saved.emulator_window_titles == {"Nestopia": "Nestopia UE"}
+    assert app._ovr_launchbox_var.get() == "Nintendo Entertainment System; Nintendo Famicom Disk System"
+
+    app._ovr_title_var.set("")
+    app._ovr_launchbox_var.set("")
+    app._save_system_override()
+    saved = config_mod.load_config()
+    assert saved.emulator_window_titles == {} and "launchbox_platform" not in saved.system_overrides[NES]
+
+    asked = []
+    monkeypatch.setattr(app.messagebox, "askyesno", lambda _t, msg: asked.append(msg) or True)
+    app._clear_system_override()
+    assert NES in asked[-1] and NES not in config_mod.load_config().system_overrides
+    assert app._ovr_libretro_var.get() == ""
+    app.ran.clear()
+    app._clear_system_override()                # nothing left to clear
+    assert app.ran == []

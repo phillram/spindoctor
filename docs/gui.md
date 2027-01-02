@@ -28,9 +28,9 @@ less than the page says.
 actions, not a universal write lock: configuration, lists and helper-file
 generation can save without it. Undo on most pages asks first and then acts,
 even with it off. In Console it puts `--apply` in the line, or takes it out.
-**Save order** on Main menu order, like the one for games, only shows the new
-order while it is off. A system added to the menu since the table was loaded is
-kept, at the end.
+**Save changes** on Systems and **Save order** on Games only show what would change
+while it is off. A system added to the menu since the list was read is kept, at the
+end.
 Read warnings before scheduling or invoking live cabinet actions.
 See [command safety](commands.md#safety).
 
@@ -98,21 +98,44 @@ couldn't read a wheel's database, or a file, says how many it didn't check. A
 
 ### Systems
 
-Reorder, sort, hide/show, add or remove main-menu systems; bootstrap console/PC
-systems and set overrides. Blank a field and press **Save override** to remove that
-override. **Where wheels start** sets first, last or random
-game for selected/all wheels. Close HyperSpin before writing those settings.
+One list has the systems on the main menu, with their order, whether they are hidden,
+and the game each wheel starts on, and below them the systems that aren't on the menu.
+Pick one or more, then move, hide, take off the menu or put on it, or use **Start on**
+for the first, the last, or a random game. What isn't saved yet is counted beside
+**Save changes**, which writes the order, what is hidden, and where wheels start, after
+one question that names them. Close HyperSpin first: where wheels start isn't changed
+while it runs. **Undo changes** puts back what is saved. **Sort** works on the saved
+menu, and **More** has the backups of the menu.
+
+Picking one row also picks that system in the sidebar, and the parts below are about it:
+
+- **Settings**: its emulator, ROM folder, file types, folder layout, numbers at
+  ScreenScraper and TheGamesDB, names at LaunchBox and libretro, and the window title of
+  its emulators. Blank a box and press **Save settings** to go back to the standard;
+  **Clear all settings** does that for all of them. What you type for one system waits
+  there while you look at another.
+- **Folders and sort wheels**: move each game into its own folder and back, and build the
+  wheels by genre, year, letter, and maker.
+- **Console start-up logos**: which emulators show a console's own logo, for all systems
+  ([start-up logos](start-up-logos.md)).
+
+**New system** adds a system for ROMs or for PC games, and then lists the next steps.
 
 ![Systems](screenshots/03-systems.png)
 
-![Where wheels start: each wheel with the game it starts on](screenshots/03-systems-wheel-start.png)
-
 ### Games
 
-Reorder/remove database entries, rename/clone games, scan new PC installations
-(PC systems only) and fix a PCLauncher's executable. Picking a game in the table also
-picks it for **Rename game** and **Apply fix**. **Scan and add new games** removes no
-game: [Managing PC games](workflows.md#managing-pc-games) and
+Order, find, rename, clone, and remove the games of the sidebar's system. The game
+picked in the list is the one everything below is about. A name you typed is cleared
+when you pick another game, so it can't end up on the wrong one. **Rename** and
+**Clone** take a new ROM name, a new title, or both. Ctrl or Shift picks several games:
+they move together, and **Remove from wheel** names them and asks. Tick **Ignore** there
+to keep a sync or scan from putting them back.
+
+A system that starts PC games also shows what the picked game starts. **Change how it
+starts** sets the program, its options, and how to close it. **Scan for new and missing
+games** adds new ones, and takes off those whose program is gone only when you tick that
+box: [Managing PC games](workflows.md#managing-pc-games) and
 [Renaming a game](workflows.md#renaming-a-game) say what each changes.
 
 ![Games](screenshots/04-games.png)
@@ -222,11 +245,7 @@ ones HyperSpin can't play into MP4s it can, all of them or only those picked.
 **New intro after each login** puts a random video in place at every login
 ([managing intro videos](workflows.md#managing-intro-videos)).
 
-**Console start-up logos** lists
-the emulators whose console start-up logo can be turned on or off now, with each
-logo's current state, and switches the selected rows or all of them
-([start-up logos](start-up-logos.md)). One that can't turn it on yet is named below
-the list, with the reason.
+Consoles' own [start-up logos](start-up-logos.md) are on [Systems](#systems).
 
 ![Intro Video](screenshots/09-intro-video.png)
 
