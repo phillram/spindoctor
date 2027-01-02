@@ -12,6 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **The game you pick goes with you to other pages.** Pick one on Games, and Custom Wheels and Maintenance start with it. Where an empty box means every game, a "Use (game)" button offers it instead. A game you typed something for stays as it is.
+- **The sidebar says where its system isn't used.** Pages such as Setup and History do nothing with it.
 - **Launch games asks first.** It launched every picked game at once. It now says how many games there are, on which systems, and about how long they take. Resume last run and Re-test failed ask too.
 - **`introvideo list` shows each video's length and whether auto-run is on.** Only the window showed these.
 - **`admin-leds randomize --game` takes a game whose name has a comma.** It works like `--game` in `admin-leds set`: one game each time, and you can repeat it.
@@ -66,6 +68,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **Check boxes and arrows grow with the text.** At a larger UI scale or on a scaled display they stayed tiny, and were hard to click.
 - **Undoing two media imports in the wrong order no longer leaves a file behind.** When a newer import replaced a file of the older one, undoing the older one first could leave an imported picture or video for good. Undo now names the newer import to undo first.
 - **A scan no longer says "Clean" when it couldn't read a file.** `find-dupes` and `check-archive-ext` now name each file they couldn't read and say how many weren't checked.
 - **Search shows the real number of matches.** `find-global` stopped counting at 50 for each system. It now says which lists are cut. A search for `[/x]` no longer crashes.

@@ -135,6 +135,49 @@ class _Filedialog:
         return str(self._cab.root / "Staging")
 
 
+class MenuEntry:
+    """One action of a menu button, pressed like a button of its own."""
+
+    def __init__(self, button, index: int):
+        self.master, self._button, self._index = button.master, button, index
+        menu = button._spindoctor_menu
+        self._text = "{} > {}".format(button.cget("text"), menu.entrycget(index, "label"))
+
+    def cget(self, option: str) -> str:
+        return self._text if option == "text" else self._button.cget(option)
+
+    def winfo_exists(self):
+        return self._button.winfo_exists()
+
+    def invoke(self):
+        self._button._spindoctor_menu.invoke(self._index)
+
+    def __str__(self):
+        return "{}#{}".format(self._button, self._index)
+
+
+def _menu_entries(widget) -> List[MenuEntry]:
+    menu = getattr(widget, "_spindoctor_menu", None)
+    if menu is None:
+        return []
+    if str(menu.cget("postcommand")):
+        menu.tk.call(menu.cget("postcommand"))
+    last = menu.index("end")
+    return [MenuEntry(widget, i) for i in range(0 if last is None else last + 1) if menu.type(i) == "command"]
+
+
+def _open_folds(container) -> None:
+    """Open every fold, so that its buttons are pressed as a person would see them."""
+    for w in list(_walk(container)):
+        fold = getattr(w, "_spindoctor_fold", None)
+        if fold is not None:
+            fold.open()
+
+
+def _is_fold_header(widget) -> bool:
+    return str(widget.cget("style")) == "Fold.TButton" if widget.winfo_class() == "TButton" else False
+
+
 def _walk(widget):
     yield widget
     for child in widget.winfo_children():
@@ -153,7 +196,7 @@ def _section_frame(widget):
     w = widget.master
     while w is not None:
         try:
-            if w.winfo_class() in ("TLabelframe", "Labelframe"):
+            if w.winfo_class() in ("TLabelframe", "Labelframe") or getattr(w, "_spindoctor_section", ""):
                 return w
         except Exception:
             pass
@@ -214,6 +257,8 @@ def _section(widget) -> str:
                 text = " ".join(str(w.cget("text")).split())
                 if text:
                     return text
+            if getattr(w, "_spindoctor_section", ""):
+                return w._spindoctor_section
         except Exception:
             pass
         w = w.master
@@ -428,10 +473,15 @@ class GuiDriver:
             self.app._select_page(name)
             self.root.update()
             page = self.root.nametowidget(self.app._nb.select())
+            _open_folds(page)
+            self.root.update()
             for w in _walk(page):
                 if w.winfo_class() in BUTTON_CLASSES:
-                    found.append((name, w))
                     seen.add(str(w))
+                    # One that only fills in a box would change what later presses do.
+                    if not _is_fold_header(w) and not getattr(w, "_spindoctor_fills_a_box", False):
+                        found.append((name, w))
+                found.extend((name, entry) for entry in _menu_entries(w))
         for w in _walk(self.root):
             if w.winfo_class() in BUTTON_CLASSES and str(w) not in seen and not isinstance(
                     w.winfo_toplevel(), self.tk.Toplevel):
@@ -544,6 +594,13 @@ class GuiDriver:
                 w.insert("1.0", value)
                 undo.append(lambda w=w: w.delete("1.0", "end"))
                 filled.append("{}={}".format(hint or "text", value))
+            elif tick and cls == "Treeview" and getattr(w, "_spindoctor_table", None) is not None \
+                    and w._spindoctor_table.checks and not filled_tick(filled):
+                rows = w.get_children()
+                if rows and not w._spindoctor_table.checked():
+                    w._spindoctor_table.set_checked(rows[0], True)
+                    undo.append(lambda w=w, row=rows[0]: w._spindoctor_table.set_checked(row, False))
+                    filled.append("checked {}".format(rows[0]))
             elif tick and cls in ("TCheckbutton", "Checkbutton") and not filled_tick(filled):
                 try:
                     var = w.cget("variable")
