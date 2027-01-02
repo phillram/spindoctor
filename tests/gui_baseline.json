@@ -3972,7 +3972,7 @@
    "apply": {
     "commands": [
      {
-      "exit": 1,
+      "exit": 2,
       "run": "spindoctor test --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --all --seconds 20 --cleanup report --apply"
      }
     ],
