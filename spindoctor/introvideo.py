@@ -115,6 +115,8 @@ class VideoStatus:
     problem: Optional[str] = None
     #: Length in seconds (:func:`video_duration_seconds`); None when unknown.
     seconds: Optional[float] = None
+    #: Whether this is the intro HyperSpin plays the next time it starts.
+    plays_next: bool = False
 
 
 @dataclass
@@ -959,14 +961,25 @@ def list_videos(config: Config) -> "list[VideoStatus]":
     """Every enabled (pool root) and disabled (``Disabled\\``) video, sorted
     by name, each with its length and why HyperSpin can't play it, if it can't."""
     pool = _pool_dir(config)
+    place = Path(config.intro_video_target) if config.intro_video_target else None
     out = []
     for folder, enabled in ((pool, True), (_disabled_dir(pool), False)):
         for name, size in _list_dir_videos(folder).items():
             out.append(VideoStatus(filename=name, enabled=enabled, size_bytes=size,
                                    problem=_pool_problem(folder / name),
-                                   seconds=video_duration_seconds(folder / name)))
+                                   seconds=video_duration_seconds(folder / name),
+                                   plays_next=_is_copy_of(place, folder / name)))
     out.sort(key=lambda v: v.filename.lower())
     return out
+
+
+def _is_copy_of(place: Optional[Path], video: Path) -> bool:
+    """Whether *place*, where HyperSpin reads its intro, holds *video*."""
+    try:
+        return (place is not None and _path_key(video) != _path_key(place)
+                and filecmp.cmp(place, video, shallow=False))
+    except OSError:         # no intro there, or HyperSpin is playing it
+        return False
 
 
 def add_videos(

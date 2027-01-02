@@ -1,6 +1,10 @@
 """Favorites store + cross-system rebuild."""
 from __future__ import annotations
 
+import json
+import shutil
+from pathlib import Path
+
 import pytest
 
 from spindoctor.config import Config, save_config
@@ -209,7 +213,7 @@ def test_sync_native_picks_up_per_system_favorites(config_home, tmp_path, monkey
         "Tetris\n", encoding="utf-8",
     )
     store = FavoriteStore()
-    n, warns, notes = sync_native(store, cfg)
+    n, warns, notes = sync_native(store, cfg)[:3]
     assert n == 1
     assert warns == []
     assert store.find("Super Nintendo", "Tetris") is not None
@@ -225,7 +229,7 @@ def test_sync_native_reports_no_favorites_found(config_home, tmp_path, monkeypat
     cfg = _cfg(roms, hs, rl)
 
     store = FavoriteStore()
-    n, warns, notes = sync_native(store, cfg)
+    n, warns, notes = sync_native(store, cfg)[:3]
     assert n == 0
     # Notes should describe what was checked and give actionable guidance
     combined = " ".join(notes)
@@ -267,7 +271,7 @@ def test_sync_native_reads_utf8_bom_favorites(config_home, tmp_path, monkeypatch
     ini_path.write_text("Tetris\n", encoding="utf-8-sig")
 
     store = FavoriteStore()
-    n, warns, notes = sync_native(store, cfg)
+    n, warns, notes = sync_native(store, cfg)[:3]
     assert n == 1
     assert store.find("Super Nintendo", "Tetris") is not None
 
@@ -387,7 +391,7 @@ def test_sync_native_reads_favorites_txt(config_home, tmp_path, monkeypatch):
         encoding="utf-8",
     )
     store = FavoriteStore()
-    n, warns, notes = sync_native(store, cfg)
+    n, warns, notes = sync_native(store, cfg)[:3]
     assert n == 1
     assert store.find("Super Nintendo", "Tetris") is not None
     assert warns == []
@@ -407,7 +411,7 @@ def test_sync_native_reads_favorites_txt_capital_f(config_home, tmp_path, monkey
         encoding="utf-8",
     )
     store = FavoriteStore()
-    n, warns, notes = sync_native(store, cfg)
+    n, warns, notes = sync_native(store, cfg)[:3]
     assert n == 1
     assert store.find("Super Nintendo", "Tetris") is not None
 
@@ -423,7 +427,7 @@ def test_sync_native_favorites_txt_warns_when_empty(config_home, tmp_path, monke
         "", encoding="utf-8",
     )
     store = FavoriteStore()
-    n, warns, notes = sync_native(store, cfg)
+    n, warns, notes = sync_native(store, cfg)[:3]
     assert n == 0
     assert any("favorites.txt" in w and "0 parseable" in w for w in warns)
 
@@ -451,7 +455,7 @@ def test_sync_native_merges_both_ini_and_txt(config_home, tmp_path, monkeypatch)
         "Mario\n", encoding="utf-8",
     )
     store = FavoriteStore()
-    n, warns, notes = sync_native(store, cfg)
+    n, warns, notes = sync_native(store, cfg)[:3]
     assert n == 2
     assert store.find("Super Nintendo", "Tetris") is not None
     assert store.find("Super Nintendo", "Mario") is not None
@@ -479,7 +483,7 @@ def test_sync_native_favorites_txt_real_format(config_home, tmp_path, monkeypatc
         encoding="utf-8",
     )
     store = FavoriteStore()
-    n, warns, notes = sync_native(store, cfg)
+    n, warns, notes = sync_native(store, cfg)[:3]
     # gt99 has no DB entry so display_name falls back to rom_name — still added
     assert n == 4
     assert store.find("Super Nintendo", "galaxian") is not None
@@ -790,7 +794,7 @@ def test_sync_native_picks_up_xml_favorite_attribute(config_home, tmp_path, monk
         encoding="utf-8",
     )
     store = FavoriteStore()
-    n, warns, notes = sync_native(store, cfg)
+    n, warns, notes = sync_native(store, cfg)[:3]
     assert warns == []
     assert store.find("Super Nintendo", "Tetris") is not None
     assert n == 1
@@ -814,7 +818,7 @@ def test_sync_native_skips_xml_parse_when_no_favorites(config_home, tmp_path, mo
 
     monkeypatch.setattr(fav_mod, "load_database", _spy)
     store = FavoriteStore()
-    n, warns, notes = sync_native(store, cfg)
+    n, warns, notes = sync_native(store, cfg)[:3]
     assert n == 0
     # The fast text pre-scan should have skipped every database parse.
     assert parsed == []
@@ -838,7 +842,7 @@ def test_sync_native_progress_and_verbose_callbacks(config_home, tmp_path, monke
         progress_cb=lambda i, total, s: seen.append((i, total, s)),
         log_cb=logs.append,
         verbose=True,
-    )
+    )[:3]
     assert n == 1
     # Two source systems → two progress ticks, each numbered against the total.
     assert [s for _, _, s in seen] == ["Sony Playstation", "Super Nintendo"]
@@ -1022,3 +1026,268 @@ def test_a_store_saved_with_a_bom_is_read(tmp_path):
     path = tmp_path / "favorites.json"
     path.write_text('{"entries": [' + _ENTRY + ']}', encoding="utf-8-sig")
     assert [e.rom_name for e in load_store(path).entries] == ["Tetris"]
+
+
+# ─── favorites that HyperSpin no longer marks ─────────────────────────────────
+
+_TWO_GAMES = ('<menu><game name="Tetris"{0}><description>Tetris</description></game>'
+              '<game name="Aladdin"{1}><description>Aladdin</description></game></menu>')
+_SNES = "Super Nintendo"
+
+
+@pytest.fixture
+def marks(config_home, tmp_path, monkeypatch):
+    """``cfg``, the folder of a wheel with two games, and ``mark(list, *names)``,
+    which makes that HyperSpin list name only these games."""
+    from types import SimpleNamespace
+
+    roms, hs, rl = _build_layout(tmp_path)
+    saved = config_home / "favorites.json"
+    monkeypatch.setattr("spindoctor.favorites.FAVORITES_FILE", saved)
+    monkeypatch.setattr(load_store, "__defaults__", (saved,))
+    monkeypatch.setattr(save_store, "__defaults__", (saved, None))
+    folder = hs / "Databases" / _SNES
+    database = folder / f"{_SNES}.xml"
+    database.write_text(_TWO_GAMES.format("", ""), encoding="utf-8")
+
+    def mark(which, *names):
+        if which == "database":
+            database.write_text(_TWO_GAMES.format(
+                *(' favorite="1"' if name in names else "" for name in ("Tetris", "Aladdin"))), encoding="utf-8")
+        elif which == "ini":
+            (folder / f"{_SNES}_Favorites.ini").write_text(
+                "[Favorites]\n" + "".join(f"{n}\n" for n in names), encoding="utf-8")
+        else:
+            (folder / "favorites.txt").write_text("".join(f"{n}\n" for n in names), encoding="utf-8")
+
+    return SimpleNamespace(cfg=_cfg(roms, hs, rl), folder=folder, database=database, mark=mark, saved=saved)
+
+
+def _roms(store):
+    return sorted(e.rom_name for e in store.entries)
+
+
+@pytest.mark.parametrize("which", ["database", "ini", "txt"])
+def test_a_favorite_taken_off_in_hyperspin_leaves_at_the_next_sync(marks, which):
+    """A refresh only ever added, so an old favorite stayed on the Favorites wheel for good."""
+    marks.mark(which, "Tetris", "Aladdin")
+    store = FavoriteStore()
+    sync_native(store, marks.cfg)
+    save_store(store, marks.saved)
+
+    marks.mark(which, "Aladdin")
+    store = load_store(marks.saved)
+    result = sync_native(store, marks.cfg)
+    assert _roms(store) == ["Aladdin"]
+    assert [e.rom_name for e, _lists in result.left] == ["Tetris"]
+    assert result.kept == []
+
+
+def test_a_favorite_still_marked_in_another_list_stays(marks):
+    marks.mark("txt", "Tetris", "Aladdin")
+    marks.mark("ini", "Tetris", "Aladdin")
+    store = FavoriteStore()
+    sync_native(store, marks.cfg)
+    marks.mark("txt", "Aladdin")
+    assert sync_native(store, marks.cfg).left == [] and _roms(store) == ["Aladdin", "Tetris"]
+    marks.mark("ini", "Aladdin")
+    assert len(sync_native(store, marks.cfg).left) == 1 and _roms(store) == ["Aladdin"]
+
+
+def test_a_favorite_added_only_to_the_favorites_wheel_never_leaves(marks):
+    from spindoctor.favorites import add_favorite
+
+    marks.mark("txt", "Aladdin")
+    store = FavoriteStore()
+    add_favorite(store, marks.cfg, _SNES, "Tetris", wheel="favorites")
+    for listed in (["Aladdin", "Tetris"], ["Aladdin"]):     # marked for a while in HyperSpin too
+        save_store(store, marks.saved)
+        store = load_store(marks.saved)
+        marks.mark("txt", *listed)
+        assert sync_native(store, marks.cfg).left == []
+    assert _roms(store) == ["Aladdin", "Tetris"]
+
+
+def test_a_favorite_added_to_both_leaves_with_its_own_wheels_mark(marks):
+    from spindoctor.favorites import add_favorite
+
+    marks.mark("txt", "Aladdin")
+    store = FavoriteStore()
+    add_favorite(store, marks.cfg, _SNES, "Tetris", wheel="both")
+    marks.mark("txt", "Aladdin")
+    sync_native(store, marks.cfg)
+    assert _roms(store) == ["Aladdin"]
+
+
+def test_favorites_saved_before_origins_were_kept(marks):
+    """Nothing says where they came from: each stays until HyperSpin has marked it once."""
+    marks.saved.parent.mkdir(parents=True, exist_ok=True)
+    marks.saved.write_text(json.dumps({"target_system": "Favorites", "entries": [
+        {"system": _SNES, "rom_name": name, "display_name": name, "added": ""} for name in ("Tetris", "Aladdin")
+    ]}), encoding="utf-8")
+    marks.mark("txt", "Tetris")
+    store = load_store(marks.saved)
+    result = sync_native(store, marks.cfg)
+    assert result.changed and not result.added and not result.left     # learned where Tetris came from
+    save_store(store, marks.saved)
+
+    # A SpinDoctor from before reads the new file too: it takes these four and no other.
+    for entry in json.loads(marks.saved.read_text(encoding="utf-8"))["entries"]:
+        assert set(entry) == {"system", "rom_name", "display_name", "added"}
+
+    (marks.folder / "favorites.txt").write_text("Something Else\n", encoding="utf-8")
+    store = load_store(marks.saved)
+    sync_native(store, marks.cfg)
+    assert _roms(store) == ["Aladdin", "Something Else"]
+
+
+def _remove_wheel(marks):
+    shutil.rmtree(marks.folder)
+    shutil.rmtree(Path(marks.cfg.roms_dir) / _SNES)
+
+
+def _unplug(marks):
+    marks.folder.parent.rename(marks.folder.parent.with_name("Elsewhere"))
+
+
+@pytest.mark.parametrize("damage, said", [
+    (lambda m: (m.folder / "favorites.txt").unlink(), "favorites.txt is missing"),
+    (lambda m: m.mark("txt"), "favorites.txt is empty"),
+    (lambda m: m.database.unlink(), "its database is missing"),
+    (lambda m: m.database.write_text("<menu></menu>", encoding="utf-8"), "its database lists no games"),
+    (lambda m: m.database.write_text("<menu><game", encoding="utf-8"), "its database can't be read"),
+    (_remove_wheel, "its folder in Databases is missing"),
+    (_unplug, "databases_dir does not exist"),
+], ids=["list missing", "list empty", "database missing", "database empty", "database broken",
+        "wheel folder missing", "drive unplugged"])
+def test_nothing_leaves_while_there_is_a_doubt(marks, damage, said):
+    marks.mark("txt", "Tetris")
+    store = FavoriteStore()
+    sync_native(store, marks.cfg)
+    damage(marks)
+    result = sync_native(store, marks.cfg)
+    assert _roms(store) == ["Tetris"] and result.left == []
+    assert said in " ".join(result.kept + result.notes)
+    # ...and a rebuild without a good database doesn't take it off the wheel either.
+    assert rebuild(store, marks.cfg, skip_media=True, dry_run=True).entries == 1
+
+
+def test_an_unreadable_list_takes_nothing_off(marks, monkeypatch):
+    marks.mark("txt", "Tetris", "Aladdin")
+    store = FavoriteStore()
+    sync_native(store, marks.cfg)
+    from spindoctor import favorites
+    read = favorites._read_text_robust
+
+    def refuse(path):
+        if path.name == "favorites.txt":
+            raise PermissionError("in use")
+        return read(path)
+
+    monkeypatch.setattr(favorites, "_read_text_robust", refuse)
+    result = sync_native(store, marks.cfg)
+    assert _roms(store) == ["Aladdin", "Tetris"] and "favorites.txt can't be read" in result.kept[0]
+
+
+def test_a_game_gone_from_its_database_is_off_the_wheel_until_it_is_back(marks):
+    marks.mark("database", "Tetris", "Aladdin")
+    store = FavoriteStore()
+    sync_native(store, marks.cfg)
+    whole = marks.database.read_text(encoding="utf-8")
+    marks.database.write_text('<menu><game name="Aladdin" favorite="1"/></menu>', encoding="utf-8")
+
+    result = sync_native(store, marks.cfg)
+    assert result.left == [] and _roms(store) == ["Aladdin", "Tetris"]
+    summary = rebuild(store, marks.cfg, skip_media=True)
+    assert [e.rom_name for e in summary.gone] == ["Tetris"]
+    wheel = marks.folder.parent / "Favorites" / "Favorites.xml"
+    assert list(HyperspinDatabase("Favorites", wheel).games()) == ["Aladdin"]
+
+    marks.database.write_text(whole, encoding="utf-8")
+    assert rebuild(store, marks.cfg, skip_media=True).gone == []
+    assert sorted(HyperspinDatabase("Favorites", wheel).games()) == ["Aladdin", "Tetris"]
+
+
+@pytest.mark.parametrize("standalone", [False, True])
+@pytest.mark.parametrize("command", ["sync", "rebuild"])
+def test_both_programs_say_what_leaves_and_keep_a_copy(marks, capsys, standalone, command):
+    from click.testing import CliRunner
+
+    from spindoctor.cli import cli
+    from spindoctor.favorites import main
+
+    def run(*args):
+        if standalone:
+            assert main([command, *args]) == 0
+            return capsys.readouterr().out
+        result = CliRunner().invoke(cli, ["fav", command, *args])
+        assert result.exit_code == 0, result.output
+        return " ".join(result.output.split())
+
+    marks.cfg.backup_before_modify = False      # the list is the only record of these games
+    save_config(marks.cfg)
+    marks.mark("txt", "Tetris", "Aladdin")
+    run("--apply")
+    saved = marks.saved.read_bytes()
+    marks.mark("txt", "Aladdin")
+
+    assert "Tetris would leave the Favorites wheel: HyperSpin no longer marks it in favorites.txt" in run()
+    assert marks.saved.read_bytes() == saved and not list(marks.saved.parent.glob("*.bak"))
+    assert "Tetris left the Favorites wheel" in run("--apply")
+    assert _roms(load_store(marks.saved)) == ["Aladdin"]
+    assert [p.read_bytes() for p in marks.saved.parent.glob("favorites.*.bak")] == [saved]
+
+
+def test_favorites_stay_when_the_list_cant_be_copied_first(marks, monkeypatch):
+    from spindoctor.favorites import save_synced
+
+    marks.mark("txt", "Tetris", "Aladdin")
+    store = FavoriteStore()
+    sync_native(store, marks.cfg)
+    save_store(store, marks.saved)
+    marks.mark("txt", "Aladdin")
+
+    def refuse(*_args):
+        raise PermissionError("disk is full")
+
+    monkeypatch.setattr("spindoctor.startup_script.backup", refuse)
+    result, lines = save_synced(store, marks.cfg, sync_native(store, marks.cfg))
+    assert result.left == [] and "No favorites were taken off" in lines[0]
+    assert _roms(load_store(marks.saved)) == ["Aladdin", "Tetris"]
+    monkeypatch.undo()
+    assert len(sync_native(store, marks.cfg).left) == 1     # where it came from isn't forgotten
+
+
+def test_list_json_says_where_each_favorite_stands(marks):
+    from click.testing import CliRunner
+
+    from spindoctor.cli import cli
+
+    marks.mark("txt", "Tetris", "Aladdin")
+    store = FavoriteStore()
+    sync_native(store, marks.cfg)
+    add(store, _SNES, "Lost Game")
+    marks.mark("txt", "Aladdin")
+    marks.mark("ini", "Aladdin", "New Game")
+    marks.database.write_text(_TWO_GAMES.format("", "").replace("</menu>", '<game name="New Game"/></menu>'),
+                              encoding="utf-8")
+    save_store(store, marks.saved)
+    before = marks.saved.read_bytes()
+    result = CliRunner().invoke(cli, ["fav", "list", "--json"])
+    assert result.exit_code == 0, result.output
+    assert {f["rom_name"]: (f["in_hyperspin"], f["on_wheel"]) for f in json.loads(result.output)["favorites"]} == {
+        "Aladdin": (True, "on"), "New Game": (True, "joins"), "Tetris": (False, "leaves"),
+        "Lost Game": (False, "gone")}
+    assert marks.saved.read_bytes() == before
+
+
+def test_a_rename_keeps_where_the_favorite_came_from(marks):
+    from spindoctor.rename_refs import edited
+
+    marks.mark("txt", "Tetris", "Aladdin")
+    store = FavoriteStore()
+    sync_native(store, marks.cfg)
+    save_store(store, marks.saved)
+    marks.saved.write_bytes(edited(marks.saved.read_bytes(), "store", "Tetris", "Aladdin 2", _SNES))
+    store = load_store(marks.saved)
+    assert store.marked_in[(_SNES, "aladdin 2")] == ("favorites.txt",)

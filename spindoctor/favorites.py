@@ -9,7 +9,8 @@ RocketLauncher's ``RLaunch.exe`` helper.
 
 ``add_favorite`` / ``remove_favorite`` also edit a wheel's own HyperSpin
 list, ``Databases/<System>/favorites.txt`` (the Favorites button inside
-that wheel), which every ``sync`` / ``rebuild`` imports into the store.
+that wheel), which every ``sync`` / ``rebuild`` imports into the store. What
+came from there leaves again once HyperSpin no longer marks it.
 
 The ``add``/``remove``/``list``/``sync``/``rebuild`` operations are also
 exposed as a standalone CLI so ``python -m spindoctor.favorites rebuild``
@@ -29,7 +30,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from html import unescape
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Any, Iterable, NamedTuple, Optional
 
 from . import __app_name__, __version__, one_launch
 from .config import (
@@ -64,16 +65,32 @@ class FavoriteEntry:
     added: str         # ISO 8601 timestamp
 
 
+# The HyperSpin lists a favorite can be marked in, as ``marked_in`` names them.
+IN_DATABASE = "database"
+IN_INI = "_Favorites.ini"
+IN_TXT = "favorites.txt"
+
+
 @dataclass
 class FavoriteStore:
     entries: list[FavoriteEntry] = field(default_factory=list)
     target_system: str = DEFAULT_FAV_SYSTEM
+    # Game key -> the HyperSpin lists that last marked it, or () when it was added
+    # to the Favorites wheel only. A game without a key was saved before this was
+    # kept. It isn't a field of FavoriteEntry because a SpinDoctor that doesn't
+    # know a favorite's field refuses the whole file.
+    marked_in: dict[tuple[str, str], tuple[str, ...]] = field(default_factory=dict)
 
     def find(self, system: str, rom_name: str) -> Optional[FavoriteEntry]:
         """The entry for the game: one spelled the same, else in any capitals."""
         same = [e for e in self.entries
                 if e.system == system and e.rom_name.casefold() == rom_name.casefold()]
         return next((e for e in same if e.rom_name == rom_name), same[0] if same else None)
+
+
+def _key(system: str, rom_name: str) -> tuple[str, str]:
+    """A game in any capitals: HyperSpin's lists may spell it unlike the database."""
+    return system, rom_name.casefold()
 
 
 # ─── persistence ──────────────────────────────────────────────────────────────
@@ -89,7 +106,7 @@ def _parse_store(raw: bytes) -> FavoriteStore:
         raise ValueError("it is empty")
     data = parse_json(raw)
     saved = data.get("entries") if isinstance(data, dict) else ""
-    if saved is None and set(data) <= {"entries", "target_system"}:     # else it may be misspelled
+    if saved is None and set(data) <= {"entries", "target_system", "marked_in"}:     # else it may be misspelled
         saved = []
     if not isinstance(saved, list):
         raise ValueError('it has no "entries" list')
@@ -110,7 +127,21 @@ def _parse_store(raw: bytes) -> FavoriteStore:
             if name not in known:
                 raise ValueError(f'favorite {number}: SpinDoctor doesn\'t know "{name}"')
         entries.append(FavoriteEntry(**entry))
-    return FavoriteStore(entries=entries, target_system=target)
+    return FavoriteStore(entries=entries, target_system=target,
+                         marked_in=_parse_marked_in(data.get("marked_in")))
+
+
+def _parse_marked_in(saved: Any) -> dict[tuple[str, str], tuple[str, ...]]:
+    """Leaves out what it can't read: a favorite of unknown origin is never taken off."""
+    found = {}
+    for item in saved if isinstance(saved, list) else ():
+        if not isinstance(item, dict):
+            continue
+        system, rom, lists = (item.get(name) for name in ("system", "rom_name", "lists"))
+        if (isinstance(system, str) and isinstance(rom, str) and isinstance(lists, list)
+                and all(isinstance(name, str) for name in lists)):
+            found[_key(system, rom)] = tuple(lists)
+    return found
 
 
 def favorites_problem(path: Path) -> str:
@@ -174,6 +205,10 @@ def save_store(store: FavoriteStore, path: Path = FAVORITES_FILE,
         "target_system": store.target_system,
         "entries": [asdict(e) for e in store.entries],
     }
+    origins = [{"system": e.system, "rom_name": e.rom_name, "lists": list(store.marked_in[key])}
+               for e in store.entries if (key := _key(e.system, e.rom_name)) in store.marked_in]
+    if origins:
+        payload["marked_in"] = origins
     data = json.dumps(payload, indent=2).encode("utf-8")
     atomic_write_bytes(path, data, tmp_dir)
 
@@ -203,6 +238,7 @@ def remove(store: FavoriteStore, system: str, rom_name: str) -> bool:
     if not existing:
         return False
     store.entries.remove(existing)
+    store.marked_in.pop(_key(system, rom_name), None)
     return True
 
 
@@ -257,6 +293,53 @@ def clear_favorites(
     return summary
 
 
+class SyncResult(NamedTuple):
+    """What :func:`sync_native` changed in the store, and what it saw."""
+    added: int
+    warnings: list[str]         # systems and lists that couldn't be read
+    notes: list[str]            # where favorites were found, or not
+    new: list[FavoriteEntry]
+    left: list[tuple[FavoriteEntry, tuple[str, ...]]]   # with the lists it is gone from
+    kept: list[str]             # favorites that stay because of a doubt, and the doubt
+    learned: bool               # the store knows more about where favorites come from
+    marked: set[tuple[str, str]]    # the games HyperSpin marks now
+
+    @property
+    def changed(self) -> bool:
+        return bool(self.new or self.left or self.learned)
+
+
+_FAVORITE_MARK_RE = re.compile(r'favorite\s*=\s*["\']1["\']')
+
+
+def _plural(count: int, one: str = "favorite") -> str:
+    return f"{count} {one}{'' if count == 1 else 's'}"
+
+
+def _some_names(entries: list[FavoriteEntry], most: int = 5) -> str:
+    """``Tetris, Mario, and 3 more``, by title."""
+    names = [e.display_name or e.rom_name for e in entries]
+    if len(names) > most + 1:
+        names = names[:most] + [f"{len(names) - most} more"]
+    if len(names) < 3:
+        return " and ".join(names)
+    return ", ".join(names[:-1]) + f", and {names[-1]}"
+
+
+def _database_doubt(db: Optional[HyperspinDatabase]) -> str:
+    """Why *db* can't tell which games its wheel has, or ""."""
+    if db is None:
+        return "can't be read"
+    if db.games():
+        return ""
+    return "lists no games" if db.xml_path.exists() else "is missing"
+
+
+def _lists_game(db: HyperspinDatabase, rom_name: str) -> bool:
+    folded = rom_name.casefold()
+    return db.get(rom_name) is not None or any(name.casefold() == folded for name in db.games())
+
+
 def sync_native(
     store: FavoriteStore,
     config: Config,
@@ -265,10 +348,10 @@ def sync_native(
     log_cb: "Optional[Any]" = None,
     verbose: bool = False,
     src_cache: Optional[dict[str, Optional[HyperspinDatabase]]] = None,
-) -> tuple[int, list[str], list[str]]:
-    """Merge HyperSpin's per-system Favorites lists into the cross-system store.
+) -> SyncResult:
+    """Bring the cross-system store in line with HyperSpin's per-system favorites.
 
-    Checks three sources per system, in order:
+    Checks three lists per system, in order:
 
     1. ``<game favorite="1"/>`` attributes in the system's database XML.
     2. ``<databases_dir>/<System>/<System>_Favorites.ini`` — the INI format
@@ -278,6 +361,13 @@ def sync_native(
        written by other RocketLauncher builds (one ROM per line, no headers).
        The search is case-insensitive so ``Favorites.txt`` also matches.
 
+    A game marked in any of them is added. One that an earlier sync found there
+    leaves the store once none marks it, unless there is a doubt: its system's
+    database, or a list it was in, is missing, unreadable, or names nothing now
+    (an unplugged drive and a replaced file look like that), or the game itself
+    is gone. Favorites added only to the Favorites wheel, and those whose origin
+    isn't known, always stay. :func:`save_synced` saves the result.
+
     *progress_cb*, when supplied, is called as ``progress_cb(index, total,
     system_name)`` before each system is scanned (1-based *index*) so a
     caller can render a live counter.  *log_cb*, when supplied, receives a
@@ -285,38 +375,34 @@ def sync_native(
     when *verbose* is true.
 
     The XML database is **not** parsed unless a fast text scan first finds a
-    ``favorite="1"`` marker, and the database is loaded at all only when a
-    favorites file (XML / ini / txt) is actually present for the system — so
-    consoles with no favorites cost a few ``stat`` calls instead of a full
-    XML parse.
-
-    Returns ``(added_count, warnings, notes)`` where *warnings* lists any
-    systems whose databases could not be loaded, and *notes* provides
-    diagnostic info about where files were found (or not).
+    ``favorite="1"`` marker, a favorites file (ini / txt) is present, or the
+    store has favorites of the system — so consoles with no favorites cost a
+    few ``stat`` calls instead of a full XML parse.
     """
-    import re as _re
+    saved: dict[str, list[FavoriteEntry]] = defaultdict(list)
+    for entry in store.entries:
+        saved[entry.system].append(entry)
+    seen = {_key(e.system, e.rom_name) for e in store.entries}
 
-    # HyperSpin's lists may spell a game in other capitals than the database.
-    seen = {(e.system, e.rom_name.casefold()) for e in store.entries}
-
-    def _import_favorite(system: str, rom: str, display: str) -> bool:
-        key = (system, rom.casefold())
-        if key in seen:
-            return False
-        store.entries.append(_new_favorite(system, rom, display))
-        seen.add(key)
-        return True
-
-    added = 0
+    new: list[FavoriteEntry] = []
+    left: list[tuple[FavoriteEntry, tuple[str, ...]]] = []
+    kept: list[str] = []
+    marked: set[tuple[str, str]] = set()
+    origins_before = dict(store.marked_in)
     warnings: list[str] = []
     notes: list[str] = []
+
+    def _result() -> SyncResult:
+        return SyncResult(len(new), warnings, notes, new, left, kept,
+                          store.marked_in != origins_before, marked)
+
     db_root = config.databases_dir
     if not db_root.exists():
         notes.append(
             f"databases_dir does not exist: {db_root} — "
             "check that hyperspin_dir is configured correctly."
         )
-        return 0, warnings, notes
+        return _result()
 
     from .config import get_systems
     systems = [s for s in get_systems(config) if s != store.target_system]
@@ -327,7 +413,6 @@ def sync_native(
     ini_found: list[str] = []       # systems with <System>_Favorites.ini
     txt_found: list[str] = []       # systems with favorites.txt
     xml_favorites_found = 0
-    _FAV_RE = _re.compile(r'favorite\s*=\s*["\']1["\']')
 
     def _emit(msg: str) -> None:
         if verbose and log_cb is not None:
@@ -342,6 +427,7 @@ def sync_native(
         has_ini = ini.exists()
         txt_path = _find_favorites_txt(sys_dir)
         has_txt = txt_path is not None
+        mine = saved.pop(sys_name, [])
 
         # Fast text pre-scan: skip the (expensive) XML parse unless the raw
         # file actually contains a favorite="1" marker.
@@ -349,74 +435,89 @@ def sync_native(
         xml_has_fav = False
         if sys_name.casefold() not in built and xml.is_file():
             try:
-                raw = _read_text_robust(xml)
-                xml_has_fav = bool(_FAV_RE.search(raw))
+                xml_has_fav = bool(_FAVORITE_MARK_RE.search(_read_text_robust(xml)))
             except OSError as exc:
                 warnings.append(
                     f"sync: could not read {xml.name}: {type(exc).__name__}: {exc}"
                 )
 
-        if not (xml_has_fav or has_ini or has_txt):
+        if not (xml_has_fav or has_ini or has_txt or mine):
             _emit(f"  {sys_name}: no favorites")
             continue
 
-        # A favorites source exists — now (and only now) parse the database,
-        # which is needed both for XML favorite flags and for display-name
-        # lookups when expanding ini/txt ROM lists.
+        # The database is needed for the XML flags, for the titles of the ROMs
+        # in the ini/txt lists, and to tell which saved favorites still exist.
         try:
             db = _safe_load(sys_name, config, src_cache)
         except (ValueError, OSError) as exc:
+            db = None
             warnings.append(f"sync: skipped {sys_name} — {type(exc).__name__}: {exc}")
-            continue
+        else:
+            if db is None:
+                warnings.append(f"sync: skipped {sys_name} — database could not be loaded")
         if db is None:
-            warnings.append(f"sync: skipped {sys_name} — database could not be loaded")
+            kept.extend(_kept_for_database(sys_name, mine, db))
             continue
 
-        sys_added = 0
+        before = len(new)
+        # Each list that names a game now, and for the others what is wrong.
+        names: dict[str, set[str]] = {}
+        doubts: dict[str, str] = {}
+
+        def _take(which: str, games: list[tuple[str, str]], doubt: str) -> None:
+            if not games:
+                doubts[which] = doubt
+                return
+            names[which] = {rom.casefold() for rom, _title in games}
+            for rom, title in games:
+                key = _key(sys_name, rom)
+                if key in seen:
+                    continue
+                seen.add(key)
+                new.append(_new_favorite(sys_name, rom, title))
+                store.entries.append(new[-1])
+
+        def _titled(roms: list[str]) -> list[tuple[str, str]]:
+            found = [(_game_in_any_case(db, rom), rom) for rom in roms]
+            return [(game.name, game.description) if game else (rom, rom) for game, rom in found]
 
         # ── 1. XML database favorite="1" attributes ───────────────────────────
-        if xml_has_fav:
-            for game in db.games().values():
-                # HyperSpin stores the flag as a ``favorite="1"`` attribute,
-                # which the loader keeps in ``extra_attrs`` (not a modeled
-                # field), so read it from there.
-                if game.extra_attrs.get("favorite", "") == "1":
-                    if _import_favorite(sys_name, game.name, game.description):
-                        added += 1
-                        sys_added += 1
-                        xml_favorites_found += 1
+        # HyperSpin stores the flag as a ``favorite="1"`` attribute, which the
+        # loader keeps in ``extra_attrs`` (not a modeled field).
+        flagged = [(game.name, game.description) for game in db.games().values()
+                   if game.extra_attrs.get("favorite", "") == "1"] if xml_has_fav else []
+        _take(IN_DATABASE, flagged, "no game in its database is marked")
+        xml_favorites_found += len(new) - before
 
         # ── 2. <System>_Favorites.ini ─────────────────────────────────────────
+        doubt = f"{ini.name} is missing"
+        ini_roms: list[str] = []
         if has_ini:
             ini_found.append(sys_name)
+            doubt = f"{ini.name} is empty"
             try:
                 text = _read_text_robust(ini)
             except OSError as exc:
                 warnings.append(
                     f"sync: could not read {ini.name}: {type(exc).__name__}: {exc}"
                 )
-                text = ""
-            ini_roms: list[str] = []
-            for line in text.splitlines():
-                rom = line.strip()
-                if not rom or rom.startswith(";") or rom.startswith("["):
-                    continue
-                source = _game_in_any_case(db, rom)
-                if _import_favorite(sys_name, source.name if source else rom,
-                                    source.description if source else rom):
-                    added += 1
-                    sys_added += 1
-                ini_roms.append(rom)
+                text, doubt = "", f"{ini.name} can't be read"
+            ini_roms = [rom for line in text.splitlines()
+                        if (rom := line.strip()) and not rom.startswith((";", "["))]
             if not ini_roms:
                 warnings.append(
                     f"sync: {sys_name}_Favorites.ini exists but contained "
                     f"0 parseable ROM names — file may be empty or use an "
                     f"unexpected format."
                 )
+        _take(IN_INI, _titled(ini_roms), doubt)
 
         # ── 3. favorites.txt (case-insensitive) ───────────────────────────────
+        doubt = "favorites.txt is missing"
+        txt_roms: list[str] = []
         if has_txt:
             txt_found.append(sys_name)
+            doubt = f"{txt_path.name} is empty"
             try:
                 text = _read_text_robust(txt_path)
             except OSError as exc:
@@ -424,22 +525,54 @@ def sync_native(
                     f"sync: could not read {txt_path.name} for {sys_name}: "
                     f"{type(exc).__name__}: {exc}"
                 )
-                text = ""
+                text, doubt = "", f"{txt_path.name} can't be read"
             txt_roms = _parse_favorites_txt(text)
-            if txt_roms:
-                for rom in txt_roms:
-                    source = _game_in_any_case(db, rom)
-                    if _import_favorite(sys_name, source.name if source else rom,
-                                        source.description if source else rom):
-                        added += 1
-                        sys_added += 1
-            else:
+            if not txt_roms:
                 warnings.append(
                     f"sync: {sys_name}/{txt_path.name} exists but contained "
                     f"0 parseable ROM names — file may be empty."
                 )
+        _take(IN_TXT, _titled(txt_roms), doubt)
 
-        _emit(f"  {sys_name}: +{sys_added} new favorite(s)")
+        # ── 4. what HyperSpin no longer marks ─────────────────────────────────
+        gone_from: dict[tuple[str, str], tuple[str, ...]] = {}
+        unsure: dict[str, list[FavoriteEntry]] = defaultdict(list)
+        for entry in mine + new[before:]:
+            key = _key(sys_name, entry.rom_name)
+            origin = store.marked_in.get(key)
+            lists = tuple(which for which, roms in names.items() if key[1] in roms)
+            if lists:
+                marked.add(key)
+                if origin != ():
+                    store.marked_in[key] = lists
+            elif origin and not _database_doubt(db) and _lists_game(db, entry.rom_name):
+                why = next((doubts.get(which, f"SpinDoctor doesn't know the list {which}")
+                            for which in origin if which not in names), "")
+                if why:
+                    unsure[why].append(entry)
+                else:
+                    gone_from[key] = origin
+        for entry in mine:
+            if (origin := gone_from.get(_key(sys_name, entry.rom_name))) is not None:
+                store.entries.remove(entry)
+                store.marked_in.pop(_key(sys_name, entry.rom_name), None)
+                left.append((entry, origin))
+        for why, entries in unsure.items():
+            one = len(entries) == 1
+            kept.append(
+                f"{sys_name}: {_some_names(entries)} {'stays' if one else 'stay'} on the Favorites wheel. "
+                f"HyperSpin doesn't mark {'it' if one else 'them'} now, but {why}, so SpinDoctor can't "
+                f"tell whether you took {'it' if one else 'them'} off. If you did, remove "
+                f"{'it' if one else 'them'} with 'fav remove', or on the Custom Wheels page."
+            )
+        kept.extend(_kept_for_database(sys_name, mine, db))
+
+        _emit(f"  {sys_name}: +{len(new) - before} new favorite(s)")
+
+    for sys_name, entries in saved.items():
+        if sys_name.casefold() not in built:
+            kept.append(f"{sys_name}: its folder in {db_root.name} is missing, so its "
+                        f"{_plural(len(entries))} {'stays' if len(entries) == 1 else 'stay'} as before.")
 
     # ── Diagnostic notes ──────────────────────────────────────────────────────
     if xml_favorites_found:
@@ -457,8 +590,7 @@ def sync_native(
             f"{', '.join(txt_found)}"
         )
 
-    nothing_found = not ini_found and not txt_found and not xml_favorites_found
-    if nothing_found:
+    if not marked and not ini_found and not txt_found:
         notes.append(
             f"No favorites found after checking {len(systems)} system(s) "
             f"in {db_root}.\n"
@@ -471,7 +603,56 @@ def sync_native(
             f"  {db_root}"
         )
 
-    return added, warnings, notes
+    return _result()
+
+
+def _kept_for_database(system: str, entries: list[FavoriteEntry],
+                       db: Optional[HyperspinDatabase]) -> list[str]:
+    why = _database_doubt(db)
+    if not why or not entries:
+        return []
+    return [f"{system}: its database {why}, so its {_plural(len(entries))} "
+            f"{'stays' if len(entries) == 1 else 'stay'} as before."]
+
+
+def save_synced(store: FavoriteStore, config: Config, result: SyncResult) -> tuple[SyncResult, list[str]]:
+    """Save what :func:`sync_native` changed, with a copy of the list as it was
+    when favorites left it. Without that copy, they stay.
+
+    Returns what was saved, and lines to print."""
+    from .startup_script import backup
+
+    lines: list[str] = []
+    if result.left:
+        try:
+            # The list is the only record of these games, so the copy is made
+            # even with backup_before_modify off.
+            copy = backup(FAVORITES_FILE, replace(config, backup_before_modify=True))
+        except OSError as exc:
+            for entry, origin in result.left:
+                store.entries.append(entry)
+                store.marked_in[_key(entry.system, entry.rom_name)] = origin
+            lines.append(f"No favorites were taken off: the list couldn't be copied first ({exc}).")
+            result = result._replace(left=[])
+        else:
+            if copy is not None:
+                lines.append(f"The list as it was is in {copy}")
+    if result.changed:
+        save_store(store, tmp_dir=config.effective_atomic_tmp_dir)
+    return result, lines
+
+
+def sync_lines(result: SyncResult, *, applied: bool) -> list[tuple[str, str]]:
+    """Report lines for a CLI, as :func:`change_lines`: what came and left, and what stays in doubt."""
+    lines = [("+", f"{e.system}: {e.rom_name}") for e in result.new]
+    for entry, origin in result.left:
+        where = " or ".join({
+            IN_DATABASE: "its database", IN_INI: f"{entry.system}_Favorites.ini",
+        }.get(name, name) for name in origin)
+        lines.append(("-", f"{entry.system}: {entry.rom_name} {'left' if applied else 'would leave'} "
+                           f"the Favorites wheel: HyperSpin no longer marks it in {where}"))
+    lines.extend(("note", text) for text in result.kept)
+    return lines
 
 
 # ─── synthetic system rebuild ────────────────────────────────────────────────
@@ -491,6 +672,62 @@ def _one_per_game(
                 continue
         games[key] = e
     return list(games.values())
+
+
+def gone_favorites(
+    entries: Iterable[FavoriteEntry], config: Config,
+    src_cache: Optional[dict[str, Optional[HyperspinDatabase]]] = None,
+) -> list[FavoriteEntry]:
+    """The *entries* whose game is no longer in its system's database. None of a
+    system whose database is missing, unreadable, or empty: it can't tell."""
+    if not config.hyperspin_dir:
+        return []
+    cache = {} if src_cache is None else src_cache
+    gone = []
+    for entry in entries:
+        db = _safe_load(entry.system, config, cache)
+        if not _database_doubt(db) and not _lists_game(db, entry.rom_name):
+            gone.append(entry)
+    return gone
+
+
+def gone_lines(gone: list[FavoriteEntry], *, applied: bool) -> list[str]:
+    """What to print about a rebuild's ``gone`` favorites."""
+    return [f"{e.system}: {e.rom_name} {'is' if applied else 'would be'} left off the wheel: the game is gone "
+            f"from the {e.system} database. It stays in your favorites, and is back when the game is."
+            for e in gone]
+
+
+class FavoriteRow(NamedTuple):
+    """A favorite as HyperSpin and SpinDoctor have it now, for a list."""
+    system: str
+    rom_name: str
+    display_name: str
+    in_hyperspin: bool      # marked in its own wheel
+    on_wheel: str           # one of the ROW_ states
+
+
+ROW_ON = "on"               # on the Favorites wheel, or at its next refresh
+ROW_JOINS = "joins"         # HyperSpin marks it; the next refresh adds it
+ROW_LEAVES = "leaves"       # HyperSpin no longer marks it; the next refresh takes it off
+ROW_GONE = "gone"           # left off the wheel while its system doesn't have the game
+
+
+def favorite_rows(store: FavoriteStore, config: Config) -> tuple[list[FavoriteRow], SyncResult]:
+    """Every favorite with its state, by title, and the sync they come from.
+    Saves nothing, and leaves *store* as it is."""
+    cache: dict[str, Optional[HyperspinDatabase]] = {}
+    after = FavoriteStore(list(store.entries), store.target_system, dict(store.marked_in))
+    result = sync_native(after, config, src_cache=cache)
+    entries = _one_per_game(store.entries + result.new, config, cache)
+    states = {_key(e.system, e.rom_name): ROW_GONE for e in gone_favorites(entries, config, cache)}
+    for entry in result.new:
+        states.setdefault(_key(entry.system, entry.rom_name), ROW_JOINS)
+    for entry, _origin in result.left:
+        states[_key(entry.system, entry.rom_name)] = ROW_LEAVES
+    return [FavoriteRow(e.system, e.rom_name, e.display_name, _key(e.system, e.rom_name) in result.marked,
+                        states.get(_key(e.system, e.rom_name), ROW_ON))
+            for e in _sorted_entries(entries)], result
 
 
 def _sorted_entries(entries: Iterable[FavoriteEntry]) -> list[FavoriteEntry]:
@@ -580,6 +817,8 @@ class RebuildSummary:
     media_errors: list[str] = field(default_factory=list)
     inis_written: int = 0
     pruned: int = 0
+    # Favorites left off the wheel because their system no longer has the game.
+    gone: list[FavoriteEntry] = field(default_factory=list)
     system_ini_path: Optional[Path] = None
     # Results from install_bundled_system_assets().
     # Keys: "wheel_art", "background", "music"
@@ -610,7 +849,12 @@ def rebuild(
     if not config.hyperspin_dir:
         return summary
 
+    if src_cache is None:
+        src_cache = {}
     sorted_entries = _sorted_entries(_one_per_game(store.entries, config, src_cache))
+    summary.gone = gone_favorites(sorted_entries, config, src_cache)
+    left_off = {_key(e.system, e.rom_name) for e in summary.gone}
+    sorted_entries = [e for e in sorted_entries if _key(e.system, e.rom_name) not in left_off]
 
     if dry_run:
         # Preview-only: report counts without touching disk.
@@ -1431,6 +1675,8 @@ def add_favorite(
         )
     if wheel != WHEEL_OWN:
         change.store_changed = add(store, system, change.rom_name, display_name)
+        if change.store_changed:
+            store.marked_in[_key(system, change.rom_name)] = (IN_TXT,) if wheel == WHEEL_BOTH else ()
     return change
 
 
@@ -1482,6 +1728,7 @@ def remove_favorite(
         entry = store.find(system, rom_name)
         while entry is not None:            # an older list can hold two spellings of it
             store.entries.remove(entry)
+            store.marked_in.pop(_key(system, entry.rom_name), None)
             change.store_changed = True
             name = entry.rom_name
             entry = store.find(system, rom_name)
@@ -1506,6 +1753,8 @@ def remove_favorite(
     if wheel == WHEEL_OWN and any(store.find(system, n) for n in (rom_name, name)):
         change.notes.append(
             "It is still on the Favorites wheel; --wheel both takes it off there too."
+            + (" So does the next 'fav rebuild', unless it was the last favorite of its wheel."
+               if store.marked_in.get(_key(system, name)) else "")
         )
     return change
 
@@ -1573,7 +1822,8 @@ def _build_parser() -> argparse.ArgumentParser:
                        help="Remove the favorite (default: dry-run preview).")
 
     sub.add_parser("list", help="List current favorites")
-    p_sync = sub.add_parser("sync", help="Merge per-system HyperSpin favorites into the store")
+    p_sync = sub.add_parser("sync", help="Add the favorites HyperSpin marks, and take off the ones it "
+                                         "no longer marks")
     p_sync.add_argument("--verbose", action="store_true",
                         help="Print per-console scan detail.")
     p_sync.add_argument("--apply", action="store_true",
@@ -1633,6 +1883,27 @@ def _stdout_sync_progress() -> tuple[Any, Any]:
     return progress_cb, log_cb
 
 
+def _sync_and_print(
+    args: argparse.Namespace, config: Config, store: FavoriteStore,
+    src_cache: Optional[dict[str, Optional[HyperspinDatabase]]] = None,
+) -> SyncResult:
+    progress_cb, log_cb = _stdout_sync_progress()
+    result = sync_native(store, config, progress_cb=progress_cb, log_cb=log_cb, src_cache=src_cache,
+                         verbose=getattr(args, "verbose", False))
+    saved: list[str] = []
+    if args.apply:
+        result, saved = save_synced(store, config, result)
+    for w in result.warnings:
+        print(f"WARNING: {w}", file=sys.stderr)
+    for kind, text in sync_lines(result, applied=args.apply):
+        print(f"  note: {text}" if kind == "note" else f"  {kind} {text}")
+    for line in saved:
+        print(f"  note: {line}")
+    for note in result.notes:
+        print(f"  note: {note}")
+    return result
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     from ._compat import enable_windows_utf8_console
     enable_windows_utf8_console()
@@ -1681,28 +1952,17 @@ def _run_command(args: argparse.Namespace, config: Config, store: FavoriteStore)
         if not store.entries:
             print("(no favorites)")
             return 0
+        gone = gone_favorites(store.entries, config)
         for e in _sorted_entries(store.entries):
-            print(f"  · {e.system} :: {e.rom_name}  [{e.display_name}]")
+            print(f"  · {e.system} :: {e.rom_name}  [{e.display_name}]"
+                  + ("  (off the wheel: its database no longer has the game)" if e in gone else ""))
         return 0
 
     if args.cmd == "sync":
         if not args.apply:
             print("[DRY RUN] No favorites will be saved. Re-run with --apply to commit.")
-        _prog, _log = _stdout_sync_progress()
-        before = len(store.entries)
-        n, sync_warns, sync_notes = sync_native(
-            store, config, progress_cb=_prog, log_cb=_log,
-            verbose=getattr(args, "verbose", False),
-        )
-        if args.apply and n:
-            save_store(store, tmp_dir=_tmp_dir)
-        for w in sync_warns:
-            print(f"WARNING: {w}", file=sys.stderr)
-        for note in sync_notes:
-            print(f"  note: {note}")
-        for entry in store.entries[before:]:
-            print(f"  {entry.system}: {entry.rom_name}")
-        print(f"{'Synced' if args.apply else 'Would sync'} {n} favorite(s) from per-system HyperSpin lists.")
+        result = _sync_and_print(args, config, store)
+        print(f"{'Synced' if args.apply else 'Would sync'} {result.added} favorite(s) from per-system HyperSpin lists.")
         return 0
 
     if args.cmd == "rebuild":
@@ -1725,31 +1985,23 @@ def _run_command(args: argparse.Namespace, config: Config, store: FavoriteStore)
         if not args.apply:
             print("[DRY RUN] No files will be written. "
                   "Re-run with --apply to commit.")
-        _prog, _log = _stdout_sync_progress()
         src_cache: dict[str, Optional[HyperspinDatabase]] = {}
-        synced, sync_warns, sync_notes = sync_native(
-            store, config, progress_cb=_prog, log_cb=_log, src_cache=src_cache,
-            verbose=getattr(args, "verbose", False),
-        )
-        for w in sync_warns:
-            print(f"WARNING: {w}", file=sys.stderr)
-        if synced > 0:
-            if args.apply:
-                save_store(store, tmp_dir=_tmp_dir)
-            print(f"  {'synced' if args.apply else 'would sync'} {synced} "
+        result = _sync_and_print(args, config, store, src_cache)
+        if result.added:
+            print(f"  {'synced' if args.apply else 'would sync'} {result.added} "
                   "favorite(s) from HyperSpin per-system lists.")
-        else:
+        elif not result.marked:
             print(
                 "  sync: 0 found in HyperSpin per-system lists — add favorites "
                 "with the F key in HyperSpin or use 'fav add'"
             )
-        for note in sync_notes:
-            print(f"  note: {note}")
         skip_media = args.media_mode == "none"
         mode = LinkMode.AUTO if skip_media else LinkMode(args.media_mode)
         summary = rebuild(store, config, media_mode=mode, skip_media=skip_media,
                           dry_run=not args.apply, src_cache=src_cache,
                           verbose=getattr(args, "verbose", False))
+        for line in gone_lines(summary.gone, applied=args.apply):
+            print(f"  note: {line}")
         print(f"Favorites system: {summary.target_system}")
         print(f"  entries:    {summary.entries}")
         print(f"  pruned:     {summary.pruned}")

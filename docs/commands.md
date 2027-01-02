@@ -63,6 +63,16 @@ Audit ROM files against the Hyperspin database and media assets.
 Options: `--system/-s`, `--all`, `--no-media`, `--no-fuzzy`, `--detailed`, `--report/-r`, `--show-matched`, `--help`.
 
 
+## `autorefresh`
+
+Refresh Favorites, Recently Played, and Most Played at each Windows login.
+
+Options: `--help`.
+
+- `autorefresh remove`: Turn the login refresh off. The wheels stay as they are. Options: `--apply`, `--help`.
+- `autorefresh schedule`: Turn the login refresh on, or update it. Options: `--delay-minutes`, `--apply`, `--help`.
+- `autorefresh status`: Show the three wheels, when each was refreshed, and the login refresh. Options: `--json`, `--help`.
+
 ## `backup`
 
 Back up or restore the SpinDoctor library.
@@ -199,10 +209,10 @@ Options: `--help`.
 
 - `fav add SYSTEM_NAME ROM_NAME`: Add a favorite to the game's own wheel, the Favorites wheel or both. Options: `--wheel`, `--display-name`, `--apply`, `--help`.
 - `fav clear`: Empty the favorites store and remove the synthetic Favorites wheel. Options: `--apply`, `--help`.
-- `fav list`: List every entry in the favorites store. Options: `--help`.
+- `fav list`: List every entry in the favorites store. Options: `--json`, `--help`.
 - `fav rebuild`: Regenerate the Favorites HyperSpin system + media + launchers. Options: `--media-mode`, `--apply`, `--verbose/-v`, `--help`.
 - `fav remove SYSTEM_NAME ROM_NAME`: Remove a favorite from the game's own wheel and the Favorites wheel. Options: `--wheel`, `--apply`, `--help`.
-- `fav sync`: Pull HyperSpin's per-system favorites into the cross-system store. Options: `--verbose/-v`, `--apply`, `--help`.
+- `fav sync`: Bring your favorites in line with the ones marked in HyperSpin. Options: `--verbose/-v`, `--apply`, `--help`.
 
 ## `fetch-media`
 
@@ -516,7 +526,7 @@ Manage the Recently Played wheel (auto-derived from RocketLauncher stats).
 Options: `--help`.
 
 - `recent clear`: Remove the synthetic Recently Played wheel from disk. Options: `--target-system`, `--apply`, `--help`.
-- `recent list`: Print the top-N games by last-played timestamp. Options: `--limit`, `--help`.
+- `recent list`: Print the top-N games by last-played timestamp. Options: `--limit`, `--json`, `--help`.
 - `recent rebuild`: Rebuild the Recently Played system from RocketLauncher Statistics.ini files. Options: `--limit`, `--target-system`, `--media-mode`, `--apply`, `--verbose/-v`, `--help`.
 
 ## `rename`
@@ -641,7 +651,7 @@ Cabinet helpers for a Toolkit wheel or HyperSpin's Tools menu.
 Options: `--help`.
 
 - `toolkit exit-to-windows`: Close HyperSpin and go to the Windows desktop, after a countdown. Options: `--seconds`, `--help`.
-- `toolkit hyperspin-4gb`: Let HyperSpin use 4 GB of memory instead of 2 GB. Options: `--exe`, `--off`, `--apply`, `--help`.
+- `toolkit hyperspin-4gb`: Let HyperSpin use 4 GB of memory instead of 2 GB. Options: `--exe`, `--off`, `--json`, `--apply`, `--help`.
 - `toolkit hyperspin-watchdog`: Restart HyperSpin at a quiet moment before its memory runs out. Options: `--settings`, `--self-test`, `--help`.
 - `toolkit idle-tour`: Make HyperSpin's idle mode visit random consoles. Options: `--settings`, `--self-test`, `--help`.
 - `toolkit idle-tour-settings`: Show or change the idle tour's settings. Options: `--settings`, `--enabled/--disabled`, `--games-per-console`, `--console-minutes`, `--consoles-on-main-menu`, `--main-menu-minutes`, `--tour-max-minutes`, `--no-video-seconds`, `--skip-repeat-videos/--play-repeat-videos`, `--repeat-seconds`, `--return-spin-min`, `--return-spin-max`, `--return-spin-ms`, `--stall-minutes`, `--skip`, `--help`.

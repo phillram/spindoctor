@@ -46,7 +46,7 @@ from .config import (
     CONFIG_DIR, CONFIG_FILE, FILE_SETTINGS, REQUIRED_FOLDERS, Config, get_systems, load_config, save_config,
 )
 from .database import game_sort_key, load_database
-from .gui_parts import Fold, Table
+from .gui_parts import Fold, LoginTask, Table, day_and_time
 from .pc_setup import PcSetup
 from .rocketlauncher import list_exe_candidates
 from ._findings import read_back
@@ -246,7 +246,7 @@ _GAME_PICKERS: tuple[tuple[str, str, str, bool, tuple[str, ...]], ...] = (
 )
 # Pages that do nothing with the system picked in the sidebar.
 _PAGES_WITHOUT_SYSTEM = frozenset({
-    "Setup", "Intro Video", "LEDBlinky", "Backup & Restore", "Migration", "History",
+    "Setup", "Intro Video", "LEDBlinky", "Backup & Restore", "Migration", "History", "Cabinet Tools",
 })
 # One-line description shown under each page's title.
 _PAGE_SUMMARIES = {
@@ -256,8 +256,9 @@ _PAGE_SUMMARIES = {
     "Games": "Reorder, rename, clone and fix the games in one system.",
     "Metadata & Media": "Download game info and artwork, import local media, and keep databases in sync with your ROMs.",
     "Maintenance": "Remove duplicate games, clear caches and manage the ignore list.",
-    "Custom Wheels": "Build and refresh the Favorites, Recently Played and Most Played wheels.",
-    "Intro Video": "Choose which intro videos HyperSpin plays at startup, and whether consoles show their own start-up logos.",
+    "Custom Wheels": "Favorites, Recently Played, and Most Played.",
+    "Cabinet Tools": "Helper programs that run on the cabinet.",
+    "Intro Video": "Choose what HyperSpin plays when it starts.",
     "LEDBlinky": "Set up LEDBlinky and manage button colors, brightness and animations.",
     "Lightgun": "Find your light gun software, and set up systems to start DemulShooter.",
     "Test games": "Launch games through RocketLauncher, one after another, and see which ones break.",
@@ -273,8 +274,8 @@ _PAGE_SUMMARIES = {
 _SIDEBAR_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Get started", ("Setup", "Diagnostics")),
     ("Library", ("Systems", "Games", "Metadata & Media", "Maintenance")),
-    ("Wheels & cabinet", ("Custom Wheels", "Intro Video", "LEDBlinky", "Lightgun", "Test games",
-                          "Generate Media")),
+    ("Wheels & cabinet", ("Custom Wheels", "Cabinet Tools", "Intro Video", "LEDBlinky", "Lightgun",
+                          "Test games", "Generate Media")),
     ("Backup & move", ("Backup & Restore", "Migration")),
     ("Advanced", ("History", "Console")),
 )
@@ -779,12 +780,14 @@ def _source_choice(configured: str) -> str:
     return next((choice for choice in _SOURCE_CHOICES if choice.split()[0] == wanted), wanted)
 
 
-# Custom Wheels → Manage favorites "Add to" choices → `fav add --wheel`.
+# Custom Wheels → Favorites "Add to" choices → `fav add --wheel`.
 _FAV_WHEEL_LABELS: tuple[tuple[str, str], ...] = (
     ("Game's own wheel", "own"),
     ("Favorites wheel", "favorites"),
     ("Both", "both"),
 )
+# Wheels the sidebar can pick whose games are other systems' games.
+_WHEELS_WITHOUT_GAMES = frozenset({"main menu", "toolkit", *(name.lower() for name in DEFAULT_SYNTHETIC_NAMES)})
 
 
 # The parts of a backup, as the Backup & Restore page names them. Mirrors
@@ -940,7 +943,7 @@ _REPORT_COMMANDS: frozenset[str] = frozenset({
     "stats-report", "self-doctor",
     "cleanup categories", "cleanup audit",
     "ignore list", "match list",
-    "fav list", "recent list", "boot-intros list",
+    "fav list", "recent list", "autorefresh status", "boot-intros list",
     "mainmenu show",
     "test --list-runs",
     "game list", "generate-media fonts", "generate-media list", "generate-media stages",
@@ -1021,6 +1024,7 @@ _ASKS_WITHOUT_YES: frozenset[str] = frozenset({
 _WRITE_SUBCOMMAND_PAIRS: frozenset[str] = frozenset({
     "stats-report build-wheel",
     "stats-report clear-wheel",
+    "toolkit hyperspin-4gb",
 })
 
 
@@ -3275,7 +3279,8 @@ class _SpinDoctorGUI:
         # read-only, so it's safe to explore before touching anything),
         # then build out systems (Systems), enrich metadata
         # (Metadata & Media), curate (Maintenance), manage cross-system
-        # wheels (Custom Wheels), then peripheral hardware (LEDBlinky /
+        # wheels (Custom Wheels), what runs on the cabinet (Cabinet Tools,
+        # Intro Video), then peripheral hardware (LEDBlinky /
         # Lightgun), then infrastructure (Backup → Migration), and finally
         # the session log (History), checked after every run, then the
         # power-user escape hatch (Console) at the very end.
@@ -3285,7 +3290,8 @@ class _SpinDoctorGUI:
         self._add_scrollable_tab(nb, self._build_games_tab,        "Games")
         self._add_scrollable_tab(nb, self._build_metadata_tab,     "Metadata & Media")
         self._add_scrollable_tab(nb, self._build_maintenance_tab,  "Maintenance")
-        self._add_scrollable_tab(nb, self._build_tools_tab,        "Custom Wheels")
+        self._add_scrollable_tab(nb, self._build_custom_wheels_tab, "Custom Wheels")
+        self._add_scrollable_tab(nb, self._build_cabinet_tools_tab, "Cabinet Tools")
         self._add_scrollable_tab(nb, self._build_introvideo_tab,   "Intro Video")
         self._add_scrollable_tab(nb, self._build_ledblinky_tab,    "LEDBlinky")
         self._add_scrollable_tab(nb, self._build_lightgun_tab,     "Lightgun")
@@ -3898,7 +3904,7 @@ class _SpinDoctorGUI:
         container, inner, _canvas = self._make_scrollable_frame(nb)
         self._page_header(inner, label).pack(fill="x")
         # The page's own widgets are built on first selection — building
-        # all 16 pages up front costs ~0.5s of Tk layout before the
+        # all 17 pages up front costs ~0.5s of Tk layout before the
         # window can paint. Cross-page readers guard with getattr for
         # exactly this reason.
         self._lazy_pages[label] = (inner, builder)
@@ -6344,125 +6350,6 @@ class _SpinDoctorGUI:
                 + "\n\nIf a drive isn't connected now, you can leave it as it is.",
             )
 
-    # ── Favorites controls (Custom Wheels page) ──────────────────────────────────
-
-    def _fav_add(self) -> None:
-        sys_ = self._fav_system_var.get().strip()
-        rom = self._fav_rom_var.get().strip()
-        if not sys_ or not rom:
-            self._flash_validation("Pick a system and select a game.")
-            return
-        var = getattr(self, "_fav_wheel_var", None)
-        wheel = dict(_FAV_WHEEL_LABELS).get(var.get() if var is not None else "", "own")
-        apply_flag = ["--apply"] if self._global_apply_var.get() else []
-        self._run_cli("spindoctor", _with_names(["fav", "add"], [sys_, rom], ["--wheel", wheel] + apply_flag))
-
-    def _fav_remove(self) -> None:
-        sys_ = self._fav_system_var.get().strip()
-        rom = self._fav_rom_var.get().strip()
-        if not sys_ or not rom:
-            self._flash_validation("Pick a system and select a game.")
-            return
-        if self._global_apply_var.get() and not self.messagebox.askyesno(
-            "Remove favorite?",
-            f"Remove {rom!r} from the {sys_} wheel's favorites and from the Favorites wheel?\n\n"
-            "It leaves the Favorites wheel the next time that wheel is refreshed. "
-            "Add puts the game back.",
-        ):
-            return
-        # Both lists: a game left on its wheel's own list comes back to
-        # the Favorites wheel at the next rebuild.
-        apply_flag = ["--apply"] if self._global_apply_var.get() else []
-        self._run_cli("spindoctor", _with_names(["fav", "remove"], [sys_, rom], ["--wheel", "both"] + apply_flag))
-
-    def _fav_list(self) -> None:
-        self._run_cli("spindoctor", ["fav", "list"])
-
-    def _register_wheels_in_main_menu(self) -> None:
-        # Each `mainmenu add` runs only after the previous one finishes so
-        # the underlying XML write doesn't race with itself.
-        apply_flag = ["--apply"] if self._global_apply_var.get() else []
-        steps = [
-            ("Favorites",        ["mainmenu", "add", "Favorites"]       + apply_flag),
-            ("Recently Played",  ["mainmenu", "add", "Recently Played"] + apply_flag),
-            ("Most Played",      ["mainmenu", "add", "Most Played"]     + apply_flag),
-        ]
-        total = len(steps)
-        if not self._chain_start(total):
-            return
-
-        def run_next(remaining, rc: int) -> None:
-            if rc != 0:
-                self._skip_rest_of_chain(rc)
-                return
-            if not remaining:
-                self._chain_end()
-                self._append_output("\nWheels registered in Main Menu.\n")
-                return
-            step_num = total - len(remaining) + 1
-            self._chain_advance(step_num)
-            _label, args = remaining[0]
-            self._run_cli(
-                "spindoctor", args,
-                on_complete=lambda code: run_next(remaining[1:], code),
-            )
-
-        run_next(steps, 0)
-
-    def _refresh_all_wheels(self) -> None:
-        extra = ["--verbose"] if self._global_verbose_var.get() else []
-        apply_flag = ["--apply"] if self._global_apply_var.get() else []
-        all_steps: list[tuple[str, str, list[str]]] = [
-            ("Favorites",        "spindoctor-fav",    ["rebuild"]     + apply_flag + extra),
-            ("Recently Played",  "spindoctor-recent", ["rebuild"]     + apply_flag + extra),
-            ("Most Played",      "spindoctor-stats",  ["build-wheel"] + apply_flag + extra),
-        ]
-        check_vars = [self._wheel_fav_var, self._wheel_recent_var, self._wheel_stats_var]
-        steps = [
-            (name, binary, args)
-            for (name, binary, args), var in zip(all_steps, check_vars)
-            if var.get()
-        ]
-        if not steps:
-            self._flash_validation("Check at least one wheel to refresh.")
-            return
-
-        # Source-installed builders may be stale. Embedded frozen workers
-        # always match this GUI.
-        if not self._confirm_wheel_binary_versions(binary for _n, binary, _a in steps):
-            return
-
-        total = len(steps)
-        if not self._chain_start(total):
-            return
-        failed: list[str] = []
-
-        def run_next(remaining: list[tuple[str, str, list[str]]]) -> None:
-            if not remaining:
-                self._chain_end()
-                # One wheel's trouble doesn't keep the others from being built.
-                result = (f"Wheel refresh finished with problems: {_listed(failed)}. "
-                          "See the lines above, or the History page."
-                          if failed else "Wheel refresh complete.")
-                self._append_output(f"\n{result}\n")
-                self._set_status(result)
-                return
-            step_num = total - len(remaining) + 1
-            self._chain_advance(step_num)
-            name, binary, args = remaining[0]
-
-            def on_complete(code: int) -> None:
-                if getattr(self, "_in_stopped_callback", False):
-                    self._skip_rest_of_chain(code)
-                    return
-                if code != 0:
-                    failed.append(name)
-                run_next(remaining[1:])
-
-            self._run_cli(binary, args, on_complete=on_complete)
-
-        run_next(steps)
-
     def _confirm_wheel_binary_versions(self, binaries: Iterable[str]) -> bool:
         """Warn if any wheel-builder exe's version differs from this GUI's.
 
@@ -7162,7 +7049,6 @@ class _SpinDoctorGUI:
         combos_and_vars = [
             ("_current_system_combo",  "_current_system_var",  None),
             ("_mainmenu_system_combo", "_mainmenu_system_var", None),
-            ("_fav_system_combo",      "_fav_system_var",      None),
             ("_match_system_combo",    "_match_system_var",    None),
             ("_organize_system_combo", "_organize_system_var", None),
             ("_madd_system_combo",     "_madd_system_var",     None),
@@ -7177,8 +7063,6 @@ class _SpinDoctorGUI:
             # page that can take it off the menu, if it is on it.
             **dict.fromkeys(("_ovr_system_combo", "_organize_system_combo", "_tools_wheel_combo"), {"main menu"}),
             "_mainmenu_system_combo": {"main menu"} - _wheel,
-            # Nor do the wheels SpinDoctor builds have games of their own.
-            "_fav_system_combo": {"main menu", "toolkit", *(n.lower() for n in DEFAULT_SYNTHETIC_NAMES)},
         }
         # Track which combos already have the badge-stripping binding so we
         # don't accumulate duplicate bindings across repeated _refresh_systems()
@@ -16149,482 +16033,623 @@ class _SpinDoctorGUI:
 
     # ── Tools tab (Custom wheels + Install wheel helpers) ─────────────────────
 
-    def _build_tools_tab(self, parent):
+    # ── Custom Wheels page ────────────────────────────────────────────────────
+
+    def _build_custom_wheels_tab(self, parent):
         frame = self.ttk.Frame(parent, padding=12)
+        self._build_wheels_table(frame)
+        self._build_favorites_box(frame)
 
-        # ── Step 1 — Import HyperSpin favorites (optional) ───────────────────
-        # fav sync must run BEFORE the wheel rebuild reads the store, so
-        # it leads the tab. It used to live inside the register section
-        # (after the rebuild) while its own tooltip said "run this before
-        # Refresh selected" — the layout contradicted the instructions.
-        sync_lf = self.ttk.LabelFrame(
-            frame, text="Import HyperSpin favorites (optional)",
+        self._recent_fold = Fold(
+            self, frame, "Recently played games", hint="The games you played last, and when.",
+            on_open=self._refresh_recent_games,
         )
-        sync_lf.pack(fill="x", pady=(0, 8))
+        self._recent_fold.frame.pack(fill="x")
+        self._recent_table = Table(self, self._recent_fold.body, (
+            ("game", "Game", 230, True), ("system", "System", 180), ("when", "Last played", 150),
+            ("plays", "Times played", 100),
+        ), height=10, empty="Reading the play statistics…")
+        self._recent_table.frame.pack(fill="x", pady=(2, 4))
+
+        reset = Fold(self, frame, "Reset favorites or play statistics",
+                     hint="Delete them for good, or put back what an earlier reset deleted.")
+        reset.frame.pack(fill="x")
+        self._build_reset_form(reset.body)
+
+        self._when_shown("Custom Wheels", self._refresh_custom_wheels)
+        return frame
+
+    #: (row id, the CLI's wheel builder, its command), in the order of the JSON report.
+    _WHEEL_BUILDERS = (
+        ("favorites", "spindoctor-fav", "rebuild"),
+        ("recent", "spindoctor-recent", "rebuild"),
+        ("played", "spindoctor-stats", "build-wheel"),
+    )
+
+    def _build_wheels_table(self, parent) -> None:
         self._help_text(
-            sync_lf,
-            text="Import HyperSpin F-key favorites before refreshing. Skip this if you manage favorites only in SpinDoctor.",
-        ).pack(fill="x", padx=6, pady=(4, 4))
-        sync_btn = self.ttk.Button(
-            sync_lf, text="Sync favorites from HyperSpin", width=28,
-            command=lambda: self._run_cli(
-                "spindoctor", ["fav", "sync"] + (["--apply"] if self._global_apply_var.get() else [])),
-        )
-        sync_btn.pack(anchor="w", padx=6, pady=(0, 6))
-        _attach_tooltip(
-            sync_btn,
-            "Reads HyperSpin's per-system F-key favorites and imports them "
-            "into SpinDoctor's store. Run this before 'Refresh selected' "
-            "if you use HyperSpin's F-key favorites.",
-            self.tk,
-        )
-
-        # ── Step 2 — Refresh custom wheels ───────────────────────────────────
-        rebuild_lf = self.ttk.LabelFrame(
-            frame, text="Refresh custom wheels",
-        )
-        rebuild_lf.pack(fill="x", pady=(0, 8))
-
-        self._help_text(
-            rebuild_lf,
-            text="Rebuild selected wheels after changing games or favorites. To refresh at login, enable auto-run below.",
-        ).pack(fill="x", padx=6, pady=(4, 6))
-
-        wheels_checks = self.ttk.Frame(rebuild_lf)
-        wheels_checks.pack(anchor="w", padx=6, pady=(0, 4))
-        self._wheel_fav_var    = self.tk.BooleanVar(value=True)
-        self._wheel_recent_var = self.tk.BooleanVar(value=True)
-        self._wheel_stats_var  = self.tk.BooleanVar(value=True)
-        for var, label in (
-            (self._wheel_fav_var,    "Favorites"),
-            (self._wheel_recent_var, "Recently Played"),
-            (self._wheel_stats_var,  "Most Played"),
-        ):
-            self.ttk.Checkbutton(
-                wheels_checks, text=label, variable=var,
-            ).pack(anchor="w", pady=2)
-
+            parent,
+            text="Refresh these after you play, or after you change games or favorites. A refresh of Favorites also takes over what you marked or took off in HyperSpin. To show a wheel in HyperSpin, add it to the main menu once; a wheel you take off stays off.",
+        ).pack(fill="x", pady=(0, 2))
+        table = self._wheels_table = Table(self, parent, (
+            ("wheel", "Wheel", 170, True), ("games", "Games", 100), ("refreshed", "Refreshed", 160),
+            ("menu", "Main menu", 140),
+        ), height=3, checks=True)
+        table.frame.pack(fill="x")
+        self._wheel_names = {"favorites": "Favorites", "recent": "Recently Played", "played": "Most Played"}
+        table.fill([(key, (name, "…", "…", "…")) for key, name in self._wheel_names.items()],
+                   checked=self._wheel_names)
+        self._wheels_note = self._responsive_label(parent, text="")
+        self._wheels_note.configure(style="Warn.TLabel")
+        buttons = self._wheels_buttons = self.ttk.Frame(parent)
+        buttons.pack(fill="x", pady=(6, 0))
         self.ttk.Button(
-            rebuild_lf, text="Refresh selected", width=28,
-            command=self._refresh_all_wheels,
-        ).pack(anchor="w", padx=6, pady=(0, 6))
-
-        # ── Step 3 — Register in HyperSpin main menu ─────────────────────────
-        register_lf = self.ttk.LabelFrame(
-            frame, text="Add to the HyperSpin main menu",
-        )
-        register_lf.pack(fill="x", pady=(0, 8))
-
-        self._help_text(
-            register_lf,
-            text="Add wheels to the main menu, or repair their RocketLauncher settings and bundled media. Most Played registers automatically; Favorites and Recently Played do not.",
-        ).pack(fill="x", padx=6, pady=(4, 6))
-
-        reg_btn_row = self.ttk.Frame(register_lf)
-        reg_btn_row.pack(anchor="w", padx=6, pady=(0, 6))
-        self.ttk.Button(
-            reg_btn_row, text="Add wheels to Main Menu", width=28,
-            command=self._register_wheels_in_main_menu,
-        ).pack(side="left")
-
-        # ── Step 4 — Manage favorites ─────────────────────────────────────────
-        fav_lf = self.ttk.LabelFrame(
-            frame, text="Manage favorites",
-        )
-        fav_lf.pack(fill="x", pady=(0, 8))
-
-        self._help_text(
-            fav_lf,
-            text="Add puts the game on its own wheel's HyperSpin favorites (the Favorites button inside that wheel), the Favorites wheel or both; Remove takes it off both. Refresh the Favorites wheel above to update it.",
-        ).pack(fill="x", padx=6, pady=(4, 4))
-
-        fav_row = self.ttk.Frame(fav_lf)
-        fav_row.pack(fill="x", padx=6, pady=(2, 6))
-        self.ttk.Label(fav_row, text="System").pack(side="left")
-        self._fav_system_var = self.tk.StringVar()
-        self._fav_system_combo = self.ttk.Combobox(
-            fav_row, textvariable=self._fav_system_var,
-            state="readonly", width=22,
-        )
-        self._fav_system_combo.pack(side="left", padx=6)
-        self._fav_system_combo.bind(
-            "<<ComboboxSelected>>", lambda _e: self._refresh_fav_games(),
-        )
-        self.ttk.Label(fav_row, text="Game").pack(side="left", padx=(8, 0))
-        self._fav_rom_var = self.tk.StringVar()
-        self._fav_rom_combo = self.ttk.Combobox(
-            fav_row, textvariable=self._fav_rom_var,
-            state="readonly",
-        )
-        self._fav_rom_combo.pack(side="left", fill="x", expand=True, padx=6)
-        self._fav_rom_combo.bind("<Return>", lambda _e: self._fav_add())
-        self.ttk.Button(
-            fav_row, text="↻", width=3,
-            command=self._refresh_fav_games,
-        ).pack(side="left", padx=(0, 6))
-        self.ttk.Button(
-            fav_row, text="Add", command=self._fav_add,
+            buttons, text="Refresh checked", style="Main.TButton", command=self._refresh_all_wheels,
         ).pack(side="left")
         self.ttk.Button(
-            fav_row, text="Remove", command=self._fav_remove,
+            buttons, text="Add checked to main menu", command=self._register_wheels_in_main_menu,
         ).pack(side="left", padx=6)
-        self.ttk.Button(
-            fav_row, text="List", command=self._fav_list,
-        ).pack(side="left")
+        self._wheels_login = LoginTask(
+            self, parent, on="At Windows login: on,", off="At Windows login: off.",
+            elsewhere="At Windows login: this works only in Windows.",
+            after="minutes after the intro", save=self._schedule_autorefresh, turn_off=self._remove_autorefresh,
+        )
+        self._wheels_login.frame.pack(fill="x", pady=(8, 2))
 
-        fav_to_row = self.ttk.Frame(fav_lf)
-        fav_to_row.pack(fill="x", padx=6, pady=(0, 6))
-        self.ttk.Label(fav_to_row, text="Add to").pack(side="left")
+    def _refresh_custom_wheels(self) -> None:
+        """Read the page's lists again."""
+        self._refresh_autorefresh_status()
+        self._refresh_favorites()
+        if self._recent_fold.is_open:
+            self._refresh_recent_games()
+
+    def _refresh_autorefresh_status(self, *, op_failed: bool = False) -> None:
+        """Show the three wheels, and whether the login refresh is on.
+
+        *op_failed*: turning it on just failed. A task left from an earlier try
+        would still be there, so the row must not read "on" because of it.
+        """
+        table = getattr(self, "_wheels_table", None)
+        if table is None:
+            return
+        request = self._wheels_request = getattr(self, "_wheels_request", 0) + 1
+
+        def show(report) -> None:
+            if request != self._wheels_request:
+                return
+            rows, tags = [], {}
+            for (key, _binary, _command), wheel in zip(self._WHEEL_BUILDERS, report["wheels"]):
+                self._wheel_names[key] = wheel["name"]
+                when = wheel["refreshed"]
+                rows.append((key, (
+                    wheel["name"],
+                    "not built yet" if when is None else "can't be read" if wheel["games"] is None else wheel["games"],
+                    day_and_time(datetime.fromisoformat(when)) if when else "never",
+                    {"yes": "yes", "no": "no", "hidden": "yes, but hidden"}.get(wheel["main_menu"], "can't tell"),
+                )))
+                if when is not None and wheel["games"] is None:
+                    tags[key] = "warn"
+            table.fill(rows, tags=tags, checked=table.checked())
+            self._show_wheels_note("")
+            self._wheels_login.show(**(report["login_refresh"] or {}), problem=report["problem"], failed=op_failed)
+
+        def failed(exc) -> None:
+            if request == self._wheels_request:
+                self._show_wheels_note(f"Couldn't read the wheels: {exc}")
+                self._wheels_login.show(problem=str(exc))
+
+        self._run_background(lambda: self._cli_json(["autorefresh", "status", "--json"]), show, failed)
+
+    def _show_wheels_note(self, text: str) -> None:
+        self._wheels_note.configure(text=text)
+        if text:
+            self._wheels_note.pack(fill="x", pady=(4, 0), before=self._wheels_buttons)
+        else:
+            self._wheels_note.pack_forget()
+
+    # ── favorites ─────────────────────────────────────────────────────────────
+
+    def _build_favorites_box(self, parent) -> None:
+        box = self.ttk.LabelFrame(parent, text="Favorites")
+        box.pack(fill="x", pady=(8, 0))
+        self._favorites_rows: dict[str, dict] = {}
+        table = self._favorites_table = Table(self, box, (
+            ("game", "Game", 200, True), ("system", "System", 180), ("hyperspin", "HyperSpin's list", 110),
+            ("wheel", "Favorites wheel", 160),
+        ), height=9, selectmode="extended", empty="Reading your favorites…")
+        table.frame.pack(fill="x", padx=6, pady=(4, 0))
+        table.tree.bind("<Delete>", lambda _e: self._fav_remove())
+        self._favorites_note = self._responsive_label(box, text="")
+        self._favorites_note.configure(style="Warn.TLabel")
+        buttons = self._favorites_buttons = self.ttk.Frame(box)
+        buttons.pack(fill="x", padx=6, pady=(6, 4))
+        self.ttk.Button(buttons, text="Remove selected", command=self._fav_remove).pack(side="left")
+        self._help_text(
+            buttons, text="Takes them off HyperSpin's list and the Favorites wheel. No game is deleted.",
+        ).pack(side="left", fill="x", expand=True, padx=(8, 0))
+
+        self.ttk.Separator(box).pack(fill="x", padx=6, pady=(2, 4))
+        self._fav_system_var = self.tk.StringVar()
+        self._sidebar_system_row(box, self._fav_system_var).pack(fill="x", padx=6)
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", padx=6, pady=(4, 6))
+        self.ttk.Label(row, text="Game").pack(side="left")
+        self._fav_rom_var = self.tk.StringVar()
+        # Packed last, so that a narrow window takes its width from this one.
+        combo = self._fav_rom_combo = self.ttk.Combobox(row, textvariable=self._fav_rom_var, state="readonly", width=12)
+        combo.bind("<Return>", lambda _e: self._fav_add())
+        to = self.ttk.Label(row, text="Add to")
         self._fav_wheel_var = self.tk.StringVar(value=_FAV_WHEEL_LABELS[0][0])
-        fav_wheel_combo = self.ttk.Combobox(
-            fav_to_row, textvariable=self._fav_wheel_var,
-            values=[label for label, _wheel in _FAV_WHEEL_LABELS],
+        where = self.ttk.Combobox(
+            row, textvariable=self._fav_wheel_var, values=[label for label, _wheel in _FAV_WHEEL_LABELS],
             state="readonly", width=18,
         )
-        fav_wheel_combo.pack(side="left", padx=6)
+        add = self.ttk.Button(row, text="Add", command=self._fav_add)
+        add.pack(side="right")
+        where.pack(side="right", padx=6)
+        to.pack(side="right", padx=(8, 0))
+        combo.pack(side="left", fill="x", expand=True, padx=(6, 0))
         _attach_tooltip(
-            fav_wheel_combo,
-            "Game's own wheel: HyperSpin's favorites list for that wheel "
-            "(Databases\\<System>\\favorites.txt); the Favorites wheel adds "
-            "it at its next refresh. Favorites wheel: only the cross-system "
-            "wheel. Both: both at once.",
+            where,
+            "Game's own wheel: the game's favorites list in HyperSpin; the "
+            "Favorites wheel takes it from there at its next refresh. "
+            "Favorites wheel: only that wheel. Both: both at once.",
             self.tk,
         )
 
-        # ── Cabinet tools for HyperSpin (optional) ───────────────────────────
-        helpers_lf = self.ttk.LabelFrame(frame, text="Cabinet tools for HyperSpin (optional)")
-        helpers_lf.pack(fill="x", pady=(0, 8))
+    _FAVORITE_ON_WHEEL = {
+        "on": ("yes", ""), "joins": ("from the next refresh", "dim"),
+        "leaves": ("until the next refresh", "dim"), "gone": ("no, the game is gone", "warn"),
+    }
 
-        self._help_text(
-            helpers_lf,
-            text="SpinDoctor tools for the cabinet: entries on a wheel such as Toolkit, and helpers that run beside HyperSpin. Check the ones you want, then use the buttons under that list; tools you leave unchecked are never touched. With Apply changes off, the wheel and startup buttons only show what they would change.",
-        ).pack(fill="x", padx=6, pady=(4, 6))
+    def _refresh_favorites(self) -> None:
+        table = getattr(self, "_favorites_table", None)
+        if table is None:
+            return
+        request = self._favorites_request = getattr(self, "_favorites_request", 0) + 1
 
-        from .toolkit_helpers import STARTUP_HELPERS, WHEEL_HELPERS
+        def show(report) -> None:
+            if request != self._favorites_request:
+                return
+            self._favorites_rows = {f"{f['system']}|{f['rom_name']}": f for f in report["favorites"]}
+            rows, tags = [], {}
+            for iid, fav in self._favorites_rows.items():
+                on_wheel, tags[iid] = self._FAVORITE_ON_WHEEL[fav["on_wheel"]]
+                rows.append((iid, (fav["display_name"], fav["system"], "yes" if fav["in_hyperspin"] else "no",
+                                   on_wheel)))
+            table.set_empty("No favorites yet. Add one below, or mark one in HyperSpin.")
+            table.fill(rows, tags=tags)
+            self._show_favorites_note("\n".join(report["notes"]))
 
-        self._tools_pick_vars = {}
-        self._tools_status_labels = {}
+        def failed(exc) -> None:
+            if request == self._favorites_request:
+                table.set_empty(f"Couldn't read your favorites: {exc}")
+                self._show_favorites_note(f"Couldn't read your favorites again: {exc}" if self._favorites_rows else "")
 
-        # Wheel entries (e.g. the user's 'Toolkit' wheel)
-        wheel_frame = self.ttk.LabelFrame(helpers_lf, text="Wheel entries")
-        wheel_frame.pack(fill="x", padx=6, pady=(2, 8))
+        self._run_background(lambda: self._cli_json(["fav", "list", "--json"]), show, failed)
 
-        sys_row = self.ttk.Frame(wheel_frame)
-        sys_row.pack(fill="x", padx=6, pady=(4, 2))
-        self.ttk.Label(sys_row, text="Wheel").pack(side="left")
-        self._tools_wheel_var = self.tk.StringVar()  # Toolkit, once a scan finds it
-        self._tools_wheel_combo = self.ttk.Combobox(
-            sys_row, textvariable=self._tools_wheel_var,
-            state="readonly", width=30,
-        )
-        self._tools_wheel_combo.pack(side="left", padx=6)
-        self._responsive_label(
-            sys_row,
-            text="Each tool you install becomes an entry on this wheel, which RocketLauncher's PCLauncher runs.",
-        ).pack(side="left", fill="x", expand=True, padx=(6, 0))
-        self._help_text(
-            wheel_frame,
-            text="The wheel must already exist and use PCLauncher, as a Toolkit wheel does. Its other entries stay as they are.",
-        ).pack(fill="x", padx=6, pady=(0, 2))
-
-        self._build_tool_checklist(wheel_frame, WHEEL_HELPERS)
-
-        wheel_btns = self.ttk.Frame(wheel_frame)
-        wheel_btns.pack(fill="x", padx=6, pady=(2, 6))
-        self._tools_wheel_install_btn = self.ttk.Button(
-            wheel_btns, text="Install into wheel",
-            command=self._run_install_tools_into_wheel,
-        )
-        self._tools_wheel_install_btn.pack(side="left")
-        self._tools_wheel_uninstall_btn = self.ttk.Button(
-            wheel_btns, text="Uninstall from wheel",
-            command=self._run_uninstall_tools_from_wheel,
-        )
-        self._tools_wheel_uninstall_btn.pack(side="left", padx=6)
-        self.ttk.Button(
-            wheel_btns, text="Check status", command=self._refresh_tool_status,
-        ).pack(side="left")
-
-        # HyperHQ → Tools menu, instead of a wheel
-        hhq_frame = self.ttk.LabelFrame(wheel_frame, text="Or for HyperHQ's Tools menu")
-        hhq_frame.pack(fill="x", padx=6, pady=(2, 8))
-        self._help_text(
-            hhq_frame,
-            text="With Apply changes on, writes the tools checked above as .bat files to this folder, for you to add in HyperHQ > Tools; no wheel is changed. Blank uses <rocketlauncher_dir>/Modules/HyperLaunch/Tools/spindoctor.",
-        ).pack(fill="x", padx=6, pady=(2, 4))
-
-        out_row = self.ttk.Frame(hhq_frame)
-        out_row.pack(fill="x", padx=6, pady=2)
-        self.ttk.Label(out_row, text="Folder").pack(side="left", padx=(0, 6))
-        self._tools_outdir_var = self.tk.StringVar(value=load_config().tools_menu_dir)
-        self.ttk.Entry(
-            out_row, textvariable=self._tools_outdir_var,
-        ).pack(side="left", fill="x", expand=True, padx=(0, 6))
-        self.ttk.Button(
-            out_row, text="Browse",
-            command=lambda: self._browse_backup_dir(
-                self._tools_outdir_var, "Pick output directory",
-            ),
-        ).pack(side="left")
-        self.ttk.Button(
-            hhq_frame, text="Install for the Tools menu",
-            command=self._run_install_tools,
-        ).pack(anchor="w", padx=6, pady=(4, 6))
-
-        # Helpers HyperSpin's Startup Script starts: never wheel entries.
-        startup_frame = self.ttk.LabelFrame(helpers_lf, text="Start with HyperSpin")
-        startup_frame.pack(fill="x", padx=6, pady=(2, 8))
-        self._responsive_label(
-            startup_frame,
-            text="These run beside HyperSpin while it is open, never from a wheel: installing one adds it to HyperSpin's Startup Script.",
-        ).pack(fill="x", padx=6, pady=(4, 2))
-        self._help_text(
-            startup_frame,
-            text="Their .bat and settings files go to the Tools-menu folder above (blank: the default one).",
-        ).pack(fill="x", padx=6, pady=(0, 2))
-
-        self._build_tool_checklist(startup_frame, STARTUP_HELPERS)
-
-        # Blank keeps what each one's settings file has (2 in a new one).
-        wait_row = self.ttk.Frame(startup_frame)
-        wait_row.pack(fill="x", padx=6, pady=2)
-        self.ttk.Label(wait_row, text="Minutes after the intro video ends:").pack(side="left")
-        self._startup_wait_var = self.tk.StringVar(value="")
-        self.ttk.Spinbox(
-            wait_row, from_=0, to=60, textvariable=self._startup_wait_var, width=6,
-        ).pack(side="left", padx=6)
-        self._help_text(
-            wait_row, text="Blank: keep the current setting (2 when new).",
-        ).pack(side="left", fill="x", expand=True)
-
-        startup_btns = self.ttk.Frame(startup_frame)
-        startup_btns.pack(fill="x", padx=6, pady=(2, 6))
-        self.ttk.Button(
-            startup_btns, text="Add to HyperSpin's startup",
-            command=self._run_install_startup_tools,
-        ).pack(side="left")
-        self.ttk.Button(
-            startup_btns, text="Remove from HyperSpin's startup",
-            command=self._run_uninstall_startup_tools,
-        ).pack(side="left", padx=6)
-        self.ttk.Button(
-            startup_btns, text="Check status", command=self._refresh_tool_status,
-        ).pack(side="left")
-
-        # The Idle Tour's own settings file, as a form.
-        self._build_idle_tour_settings(helpers_lf)
-
-        # The buttons name the wheel, and the statuses follow it.
-        self._tools_wheel_var.trace_add("write", lambda *_a: self._on_tools_wheel_changed())
-        self._on_tools_wheel_changed()
-
-        # Auto-refresh on cabinet startup
-        sched_frame = self.ttk.LabelFrame(
-            helpers_lf, text="Auto-refresh on cabinet startup",
-        )
-        sched_frame.pack(fill="x", padx=6, pady=(2, 8))
-        if sys.platform == "win32":
-            self._help_text(
-                sched_frame,
-                text="Refresh all wheels at Windows login as the current user, without a console or UAC prompt. It waits for HyperSpin's intro video to end first. A new number of minutes counts once you click Enable auto-run again.",
-            ).pack(fill="x", padx=6, pady=(2, 4))
-
-            delay_row = self.ttk.Frame(sched_frame)
-            delay_row.pack(fill="x", padx=6, pady=2)
-            self.ttk.Label(delay_row, text="Minutes after the intro video ends:").pack(
-                side="left",
-            )
-            from .startup_wait import bat_minutes
-            self._tools_delay_var = self.tk.StringVar(
-                value=f"{bat_minutes(self._refresh_bat_path()):g}",
-            )
-            self.ttk.Spinbox(
-                delay_row, from_=0, to=60, textvariable=self._tools_delay_var,
-                width=6,
-            ).pack(side="left", padx=6)
-
-            status_row = self.ttk.Frame(sched_frame)
-            status_row.pack(anchor="w", padx=6, pady=(0, 4))
-            self._autorefresh_status_label = self.ttk.Label(
-                status_row, text="Status: checking…",
-            )
-            self._autorefresh_status_label.pack(side="left")
-
-            sched_btns = self.ttk.Frame(sched_frame)
-            sched_btns.pack(fill="x", padx=6, pady=(4, 6))
-            self.ttk.Button(
-                sched_btns, text="Enable auto-run",
-                command=self._schedule_autorefresh,
-            ).pack(side="left")
-            self.ttk.Button(
-                sched_btns, text="Disable auto-run",
-                command=self._remove_autorefresh,
-            ).pack(side="left", padx=6)
+    def _show_favorites_note(self, text: str) -> None:
+        self._favorites_note.configure(text=text)
+        if text:
+            self._favorites_note.pack(fill="x", padx=6, pady=(4, 0), before=self._favorites_buttons)
         else:
-            self._responsive_label(
-                sched_frame,
-                text="Automatic startup refresh is available on Windows only.",
-            ).pack(fill="x", padx=6, pady=(2, 6))
+            self._favorites_note.pack_forget()
 
-        # ── Scrub wheel data ───────────────────────────────────────────────────
-        scrub_lf = self.ttk.LabelFrame(frame, text="Reset wheel data (scrub)")
-        scrub_lf.pack(fill="x", pady=(0, 8))
+    def _fav_add(self) -> None:
+        sys_ = self._fav_system_var.get().strip()
+        rom = self._fav_rom_var.get().strip()
+        if not sys_ or not rom:
+            self._flash_validation("Pick a system in the sidebar, and then a game.")
+            return
+        if sys_.lower() in _WHEELS_WITHOUT_GAMES:
+            self._flash_validation(f"{sys_} has no games of its own. Pick the game's own system in the sidebar.")
+            return
+        wheel = dict(_FAV_WHEEL_LABELS).get(self._fav_wheel_var.get(), "own")
+        apply_flag = ["--apply"] if self._global_apply_var.get() else []
+        self._run_cli("spindoctor", _with_names(["fav", "add"], [sys_, rom], ["--wheel", wheel] + apply_flag),
+                      on_complete=lambda _rc: self._refresh_favorites())
 
+    def _fav_remove(self) -> None:
+        picked = [self._favorites_rows[iid] for iid in self._favorites_table.tree.selection()
+                  if iid in self._favorites_rows]
+        if not picked:
+            self._flash_validation("Pick one or more favorites in the list first.")
+            return
+        count = "1 favorite" if len(picked) == 1 else f"{len(picked)} favorites"
+        if self._global_apply_var.get() and not self.messagebox.askyesno(
+            "Remove favorites?",
+            f"Remove {count}?\n\n"
+            + "\n".join(f"  • {fav['display_name']} ({fav['system']})" for fav in picked[:12])
+            + (f"\n  • and {len(picked) - 12} more" if len(picked) > 12 else "")
+            + "\n\nThey leave HyperSpin's list now, and the Favorites wheel the next time it is refreshed. "
+              "No game is deleted, and Add puts a favorite back.",
+        ):
+            return
+        # Both lists: a game left on HyperSpin's comes back at the next refresh.
+        options = ["--wheel", "both"] + (["--apply"] if self._global_apply_var.get() else [])
+        self._run_in_turn(
+            [("spindoctor", _with_names(["fav", "remove"], [fav["system"], fav["rom_name"]], options))
+             for fav in picked],
+            self._refresh_favorites,
+        )
+
+    def _run_in_turn(self, commands: "list[tuple[str, list[str]]]", done: Callable[[], None]) -> None:
+        """Run *commands* one after another, up to the first that fails; then *done*."""
+        if not self._chain_start(len(commands)):
+            return
+
+        def run(step: int, rc: int) -> None:
+            if rc != 0 or step == len(commands):
+                if rc != 0:
+                    self._skip_rest_of_chain(rc)
+                else:
+                    self._chain_end()
+                done()
+                return
+            self._chain_advance(step + 1)
+            binary, args = commands[step]
+            self._run_cli(binary, args, on_complete=lambda code: run(step + 1, code))
+
+        run(0, 0)
+
+    def _refresh_recent_games(self) -> None:
+        table = self._recent_table
+        request = self._recent_request = getattr(self, "_recent_request", 0) + 1
+
+        def show(report) -> None:
+            if request != self._recent_request:
+                return
+            table.set_empty(" ".join(report["warnings"]) or "No game has play statistics yet.")
+            table.fill([(f"{g['system']}|{g['rom_name']}", (
+                g["rom_name"], g["system"],
+                day_and_time(datetime.fromisoformat(g["last_played"])) if g["last_played"] else "-",
+                g["plays"])) for g in report["games"]])
+
+        def failed(exc) -> None:
+            if request == self._recent_request:
+                table.fill([])
+                table.set_empty(f"Couldn't read the play statistics: {exc}")
+
+        self._run_background(lambda: self._cli_json(["recent", "list", "--json"]), show, failed)
+
+    # ── main menu and refresh ─────────────────────────────────────────────────
+
+    def _register_wheels_in_main_menu(self) -> None:
+        names = [self._wheel_names[key] for key in self._wheels_table.checked()]
+        if not names:
+            self._flash_validation("Check at least one wheel to add to the main menu.")
+            return
+        apply_flag = ["--apply"] if self._global_apply_var.get() else []
+        # One at a time: each writes Main Menu.xml.
+        self._run_in_turn([("spindoctor", _with_names(["mainmenu", "add"], [name], apply_flag)) for name in names],
+                          self._refresh_autorefresh_status)
+
+    def _refresh_all_wheels(self) -> None:
+        extra = ["--verbose"] if self._global_verbose_var.get() else []
+        apply_flag = ["--apply"] if self._global_apply_var.get() else []
+        checked = self._wheels_table.checked()
+        steps = [(self._wheel_names[key], binary, [command] + apply_flag + extra)
+                 for key, binary, command in self._WHEEL_BUILDERS if key in checked]
+        if not steps:
+            self._flash_validation("Check at least one wheel to refresh.")
+            return
+
+        # Source-installed builders may be stale. Embedded frozen workers
+        # always match this GUI.
+        if not self._confirm_wheel_binary_versions(binary for _n, binary, _a in steps):
+            return
+
+        total = len(steps)
+        if not self._chain_start(total):
+            return
+        failed: list[str] = []
+
+        def run_next(remaining: list[tuple[str, str, list[str]]]) -> None:
+            if not remaining:
+                self._chain_end()
+                # One wheel's trouble doesn't keep the others from being built.
+                result = (f"Wheel refresh finished with problems: {_listed(failed)}. "
+                          "See the lines above, or the History page."
+                          if failed else "Wheel refresh complete.")
+                self._append_output(f"\n{result}\n")
+                self._set_status(result)
+                self._refresh_autorefresh_status()
+                self._refresh_favorites()
+                return
+            step_num = total - len(remaining) + 1
+            self._chain_advance(step_num)
+            name, binary, args = remaining[0]
+
+            def on_complete(code: int) -> None:
+                if getattr(self, "_in_stopped_callback", False):
+                    self._skip_rest_of_chain(code)
+                    self._refresh_autorefresh_status()
+                    self._refresh_favorites()
+                    return
+                if code != 0:
+                    failed.append(name)
+                run_next(remaining[1:])
+
+            self._run_cli(binary, args, on_complete=on_complete)
+
+        run_next(steps)
+
+    # ── the refresh at Windows login ──────────────────────────────────────────
+
+    def _schedule_autorefresh(self) -> None:
+        delay = self._parse_autorun_delay(self._wheels_login.minutes)
+        if delay == -1:
+            return
+        args = ["autorefresh", "schedule"]
+        if delay is not None:
+            args += ["--delay-minutes", str(delay)]
+        if self._global_apply_var.get():
+            args.append("--apply")
+        self._run_cli(
+            "spindoctor", args,
+            on_complete=lambda rc: self._refresh_autorefresh_status(
+                op_failed=(rc != 0 and "--apply" in args),      # a refused preview changed nothing
+            ),
+        )
+
+    def _remove_autorefresh(self) -> None:
+        self._run_cli("spindoctor", ["autorefresh", "remove"] + (["--apply"] if self._global_apply_var.get() else []),
+                      on_complete=lambda _rc: self._refresh_autorefresh_status())
+
+    # ── reset favorites or play statistics ────────────────────────────────────
+
+    def _build_reset_form(self, parent) -> None:
         self._responsive_label(
-            scrub_lf,
-            text="Permanently deletes selected favorites or play statistics. Statistics cannot be regenerated. Choose a backup folder first, so Restore can put everything back.",
-        ).pack(fill="x", padx=6, pady=(4, 6))
-
-        # What to scrub
-        scrub_what_row = self.ttk.Frame(scrub_lf)
-        scrub_what_row.pack(anchor="w", padx=6, pady=2)
-        self.ttk.Label(scrub_what_row, text="What to clear:").pack(side="left")
+            parent,
+            text="Permanently deletes what you check. Play statistics can't be made again, so pick a backup folder first: Restore puts everything back from it.",
+        ).pack(fill="x", pady=(2, 4))
+        what = self.ttk.Frame(parent)
+        what.pack(anchor="w", pady=2)
         self._scrub_favorites_var = self.tk.BooleanVar(value=True)
         self._scrub_stats_var = self.tk.BooleanVar(value=True)
         self._scrub_hs_favorites_var = self.tk.BooleanVar(value=False)
-        _scrub_fav_chk = self.ttk.Checkbutton(
-            scrub_what_row, text="Favorites", variable=self._scrub_favorites_var,
-        )
-        _scrub_fav_chk.pack(side="left", padx=(10, 4))
-        _attach_tooltip(
-            _scrub_fav_chk,
-            "Empties ~/.spindoctor/favorites.json and removes:\n"
-            "  • Databases/Favorites/Favorites.xml\n"
-            "  • Media/Favorites/ (all files)\n"
-            "  • Modules/PCLauncher/Favorites/ (all .ini launchers)\n\n"
-            "Does NOT touch per-system HyperSpin favorites\n"
-            "(<System>_Favorites.ini / favorites.txt). Check\n"
-            "'HyperSpin per-system favorites' below to clear those too.",
-            self.tk,
-        )
-        _scrub_stats_chk = self.ttk.Checkbutton(
-            scrub_what_row, text="Play statistics", variable=self._scrub_stats_var,
-        )
-        _scrub_stats_chk.pack(side="left", padx=4)
-        _attach_tooltip(
-            _scrub_stats_chk,
-            "Deletes all RocketLauncher Statistics.ini files. Scans:\n"
-            "  • Settings/Global Statistics/<System>.ini  (classic)\n"
-            "  • Settings/<System>/Statistics.ini  (legacy)\n"
-            "  • Data/Statistics/<System>.ini  (newer RL)\n\n"
-            "Also removes the Recently Played and Most Played wheel content.\n\n"
-            "Pick games or wheels below to clear only their statistics\n"
-            "and keep the rest.\n\n"
-            "WARNING: Statistics.ini files cannot be regenerated — use\n"
-            "'Backup first' below before scrubbing.",
-            self.tk,
-        )
+        for text, var, tip in (
+            ("Favorites", self._scrub_favorites_var,
+             "Empties the list above and deletes the Favorites wheel:\n"
+             "  • Databases\\Favorites\\Favorites.xml\n"
+             "  • Media\\Favorites (all files)\n"
+             "  • Modules\\PCLauncher\\Favorites (all .ini files)\n\n"
+             "What you marked in HyperSpin itself stays, and comes back at\n"
+             "the next refresh. To clear that too, check the third box."),
+            ("Play statistics", self._scrub_stats_var,
+             "Deletes RocketLauncher's play statistics:\n"
+             "  • Settings\\Global Statistics\\<System>.ini\n"
+             "  • Settings\\<System>\\Statistics.ini\n"
+             "  • Data\\Statistics\\<System>.ini\n\n"
+             "The Recently Played and Most Played wheels are emptied too.\n"
+             "Type games or wheels below to clear only their statistics."),
+            ("Favorites marked in HyperSpin", self._scrub_hs_favorites_var,
+             "Clears the favorites you marked in each wheel in HyperSpin:\n"
+             "  • Databases\\<System>\\<System>_Favorites.ini\n"
+             "  • Databases\\<System>\\favorites.txt\n"
+             "  • favorite=\"1\" in each <System>.xml"),
+        ):
+            check = self.ttk.Checkbutton(what, text=text, variable=var)
+            check.pack(side="left", padx=(0, 12))
+            _attach_tooltip(check, tip, self.tk)
 
-        # Second row: HyperSpin per-system favorites (separate row — longer label)
-        scrub_hs_row = self.ttk.Frame(scrub_lf)
-        scrub_hs_row.pack(anchor="w", padx=6, pady=(0, 2))
-        _scrub_hs_chk = self.ttk.Checkbutton(
-            scrub_hs_row,
-            text="HyperSpin per-system favorites (start fresh for fav sync)",
-            variable=self._scrub_hs_favorites_var,
-        )
-        _scrub_hs_chk.pack(side="left", padx=(10, 4))
-        _attach_tooltip(
-            _scrub_hs_chk,
-            "Clears the favorites that HyperSpin's F-key writes on a\n"
-            "per-console basis. Three sources are removed:\n"
-            "  • Databases/<System>/<System>_Favorites.ini\n"
-            "  • Databases/<System>/favorites.txt\n"
-            "  • favorite=\"1\" attributes in <System>.xml databases\n\n"
-            "Use this when you want 'fav sync' to start from a blank\n"
-            "slate — e.g. after curating your library and wanting only\n"
-            "the games you still have to appear as favorites.\n\n"
-            "Not checked by default — must be requested explicitly.\n"
-            "Backupable via 'Backup first'.",
-            self.tk,
-        )
-
-        # Which statistics: every wheel and game, or picked ones (edits, not deletes)
-        scrub_pick_row = self.ttk.Frame(scrub_lf)
-        scrub_pick_row.pack(fill="x", padx=6, pady=(4, 2))
-        self.ttk.Label(scrub_pick_row, text="Play statistics of:").pack(side="left")
+        form = self.ttk.Frame(parent)
+        form.pack(fill="x", pady=(4, 0))
+        form.columnconfigure(1, weight=1)
+        form.columnconfigure(3, weight=1)
+        self.ttk.Label(form, text="Play statistics of:").grid(row=0, column=0, sticky="w", pady=2)
         self._scrub_stats_mode_var = self.tk.StringVar(value=_SCRUB_STATS_MODES[0])
         self.ttk.Combobox(
-            scrub_pick_row, textvariable=self._scrub_stats_mode_var,
-            values=_SCRUB_STATS_MODES, state="readonly", width=26,
-        ).pack(side="left", padx=6)
-        scrub_names_row = self.ttk.Frame(scrub_lf)
-        scrub_names_row.pack(fill="x", padx=6, pady=2)
-        self.ttk.Label(scrub_names_row, text="Games:").pack(side="left")
+            form, textvariable=self._scrub_stats_mode_var, values=_SCRUB_STATS_MODES, state="readonly", width=24,
+        ).grid(row=0, column=1, sticky="w", padx=6, pady=2)
         self._scrub_games_var = self.tk.StringVar()
-        self.ttk.Entry(scrub_names_row, textvariable=self._scrub_games_var, width=34).pack(
-            side="left", padx=6, fill="x", expand=True,
-        )
-        self.ttk.Label(scrub_names_row, text="Wheels:").pack(side="left")
         self._scrub_wheels_var = self.tk.StringVar()
-        self.ttk.Entry(scrub_names_row, textvariable=self._scrub_wheels_var, width=24).pack(
-            side="left", padx=6, fill="x", expand=True,
-        )
+        self.ttk.Label(form, text="Games:").grid(row=1, column=0, sticky="w", pady=2)
+        self.ttk.Entry(form, textvariable=self._scrub_games_var, width=20).grid(
+            row=1, column=1, sticky="ew", padx=6, pady=2)
+        self.ttk.Label(form, text="Wheels:").grid(row=1, column=2, sticky="w", padx=(6, 0), pady=2)
+        self.ttk.Entry(form, textvariable=self._scrub_wheels_var, width=16).grid(
+            row=1, column=3, sticky="ew", padx=(6, 0), pady=2)
         self._help_text(
-            scrub_lf,
-            text="Leave Wheels empty for every wheel. Names take * and ? wildcards; separate "
-                 "several with |. Game names are the ones RocketLauncher records, as in the "
-                 "wheel's database. Picking games or wheels clears only their statistics: "
-                 "the files are edited, not deleted, and the Recently Played and Most Played "
-                 "wheels keep their games until you refresh them on Custom Wheels.",
-        ).pack(fill="x", padx=6)
+            form,
+            text="No wheels means every wheel. Separate names with |, and use * and ? for any letters. Type a game's name as it is in the wheel's database. With games or wheels typed, only their statistics are cleared, and the Recently Played and Most Played wheels keep their games until you refresh them.",
+        ).grid(row=2, column=0, columnspan=4, sticky="ew", pady=(2, 0))
 
-        # Optional backup directory
-        scrub_bk_row = self.ttk.Frame(scrub_lf)
-        scrub_bk_row.pack(fill="x", padx=6, pady=(4, 2))
-        self.ttk.Label(scrub_bk_row, text="Backup to:").pack(side="left")
+        backup = self.ttk.Frame(parent)
+        backup.pack(fill="x", pady=(2, 0))
+        self.ttk.Label(backup, text="Backup folder:").pack(side="left")
         self._scrub_backup_var = self._backup_dir_var()
-        self.ttk.Entry(scrub_bk_row, textvariable=self._scrub_backup_var, width=50).pack(
-            side="left", padx=6, fill="x", expand=True,
-        )
+        self.ttk.Entry(backup, textvariable=self._scrub_backup_var, width=24).pack(
+            side="left", padx=6, fill="x", expand=True)
         self.ttk.Button(
-            scrub_bk_row, text="Browse",
-            command=lambda: self._browse_backup_dir(
-                self._scrub_backup_var, "Pick folder to save scrub backup"
-            ),
+            backup, text="Browse",
+            command=lambda: self._browse_backup_dir(self._scrub_backup_var, "Pick the folder for the backup"),
         ).pack(side="left")
+        self.ttk.Button(parent, text="Reset checked", command=self._run_scrub).pack(anchor="w", pady=(6, 4))
 
-        self._responsive_label(
-            scrub_lf,
-            text="Leave Backup blank to skip it, which is not recommended for statistics.",
-        ).pack(fill="x", padx=6, pady=(0, 4))
-
-        # Scrub button
-        scrub_btn_row = self.ttk.Frame(scrub_lf)
-        scrub_btn_row.pack(anchor="w", padx=6, pady=(2, 6))
-        self.ttk.Button(
-            scrub_btn_row, text="Scrub",
-            command=self._run_scrub,
-        ).pack(side="left")
-
-        # Restore section
-        scrub_restore_lf = self.ttk.LabelFrame(scrub_lf, text="Restore from scrub backup")
-        scrub_restore_lf.pack(fill="x", padx=6, pady=(8, 6))
-
-        scrub_restore_path_row = self.ttk.Frame(scrub_restore_lf)
-        scrub_restore_path_row.pack(fill="x", padx=6, pady=(4, 2))
-        self.ttk.Label(scrub_restore_path_row, text="Backup folder:").pack(side="left")
+        restore = self.ttk.LabelFrame(parent, text="Put back what a reset deleted")
+        restore.pack(fill="x", pady=(4, 2))
+        row = self.ttk.Frame(restore)
+        row.pack(fill="x", padx=6, pady=(4, 6))
+        self.ttk.Label(row, text="Backup folder:").pack(side="left")
         self._scrub_restore_path_var = self._backup_dir_var()
-        self.ttk.Entry(
-            scrub_restore_path_row, textvariable=self._scrub_restore_path_var, width=50,
-        ).pack(side="left", padx=6, fill="x", expand=True)
+        self.ttk.Entry(row, textvariable=self._scrub_restore_path_var, width=24).pack(
+            side="left", padx=6, fill="x", expand=True)
         self.ttk.Button(
-            scrub_restore_path_row, text="Browse",
+            row, text="Browse",
             command=lambda: self._browse_backup_dir(
-                self._scrub_restore_path_var,
-                "Pick scrub backup folder (scrub-<timestamp>)",
-            ),
+                self._scrub_restore_path_var, "Pick the backup of the reset (scrub-<date>)"),
         ).pack(side="left")
+        self.ttk.Button(row, text="Restore", command=self._run_scrub_restore).pack(side="left", padx=(6, 0))
 
-        scrub_restore_btn_row = self.ttk.Frame(scrub_restore_lf)
-        scrub_restore_btn_row.pack(anchor="w", padx=6, pady=(2, 6))
+    # ── Cabinet Tools page ────────────────────────────────────────────────────
+
+    def _build_cabinet_tools_tab(self, parent):
+        from .toolkit_helpers import STARTUP_HELPERS, WHEEL_HELPERS
+
+        frame = self.ttk.Frame(parent, padding=12)
+        box = self.ttk.LabelFrame(frame, text="Tools on a wheel")
+        box.pack(fill="x")
+        self._help_text(
+            box,
+            text="Each tool becomes an entry you start from HyperSpin with the joystick. The wheel must be there already and run Windows programs, as a Toolkit wheel does; its other entries stay as they are. In a folder writes the tools as .bat files instead, for you to add in HyperHQ > Tools.",
+        ).pack(fill="x", padx=6, pady=(4, 2))
+        where = self.ttk.Frame(box)
+        where.pack(fill="x", padx=6)
+        where.columnconfigure(1, weight=1)
+        self._tools_where_var = self.tk.StringVar(value="wheel")
+        self.ttk.Radiobutton(
+            where, text="On the wheel", value="wheel", variable=self._tools_where_var,
+        ).grid(row=0, column=0, sticky="w", pady=2)
+        self._tools_wheel_var = self.tk.StringVar()  # Toolkit, once a scan finds it
+        self._tools_wheel_combo = self.ttk.Combobox(
+            where, textvariable=self._tools_wheel_var, state="readonly", width=26,
+        )
+        self._tools_wheel_combo.grid(row=0, column=1, sticky="w", padx=6, pady=2)
+        self.ttk.Radiobutton(
+            where, text="In a folder", value="folder", variable=self._tools_where_var,
+        ).grid(row=1, column=0, sticky="w", pady=2)
+        self._tools_outdir_var = self.tk.StringVar(value=load_config().tools_menu_dir)
+        folder = self.ttk.Entry(where, textvariable=self._tools_outdir_var, width=30)
+        folder.grid(row=1, column=1, sticky="ew", padx=6, pady=2)
         self.ttk.Button(
-            scrub_restore_btn_row, text="Restore",
-            command=self._run_scrub_restore,
-        ).pack(side="left")
+            where, text="Browse",
+            command=lambda: self._browse_backup_dir(self._tools_outdir_var, "Pick the folder for the tools"),
+        ).grid(row=1, column=2, pady=2)
+        self._help_text(
+            where, text="Blank: SpinDoctor's own folder in RocketLauncher (Modules\\HyperLaunch\\Tools\\spindoctor).",
+        ).grid(row=2, column=1, columnspan=2, sticky="ew", padx=6)
+        # Picking a place for the tools is choosing that place.
+        self._tools_wheel_combo.bind(
+            "<<ComboboxSelected>>", lambda _e: self._tools_where_var.set("wheel"), add="+")
+        folder.bind("<KeyRelease>", lambda _e: self._tools_outdir_var.get().strip()
+                    and self._tools_where_var.set("folder"), add="+")
 
-        self._refresh_autorefresh_status()
+        self._tools_table = self._tool_table(box, WHEEL_HELPERS, height=9)
+        buttons = self.ttk.Frame(box)
+        buttons.pack(fill="x", padx=6, pady=(4, 6))
+        self.ttk.Button(
+            buttons, text="Install checked", style="Main.TButton", command=self._install_checked_tools,
+        ).pack(side="left")
+        self.ttk.Button(
+            buttons, text="Uninstall checked", command=self._uninstall_checked_tools,
+        ).pack(side="left", padx=6)
+
+        beside = self.ttk.LabelFrame(frame, text="Beside HyperSpin")
+        beside.pack(fill="x", pady=(8, 0))
+        self._help_text(
+            beside,
+            text="These start with HyperSpin and run while it is open. Their files go to the folder above.",
+        ).pack(fill="x", padx=6, pady=(4, 2))
+        self._startup_table = self._tool_table(beside, STARTUP_HELPERS, height=2)
+        row = self.ttk.Frame(beside)
+        row.pack(fill="x", padx=6, pady=(4, 2))
+        self.ttk.Label(row, text="Start").pack(side="left")
+        self._startup_wait_var = self.tk.StringVar(value="")
+        self.ttk.Spinbox(row, from_=0, to=60, textvariable=self._startup_wait_var, width=5).pack(side="left", padx=6)
+        self.ttk.Label(row, text="minutes after the intro").pack(side="left")
+        self.ttk.Button(row, text="Add to startup", command=self._run_install_startup_tools).pack(
+            side="left", padx=(12, 0))
+        self.ttk.Button(row, text="Remove", command=self._run_uninstall_startup_tools).pack(side="left", padx=6)
+        self._help_text(
+            beside, text="Blank minutes keep the wait each one has now, or 2 for a new one.",
+        ).pack(fill="x", padx=6, pady=(0, 2))
+
+        memory = self.ttk.LabelFrame(frame, text="HyperSpin's memory")
+        memory.pack(fill="x", pady=(8, 0))
+        self._help_text(
+            memory,
+            text="HyperSpin shows a white screen with a gray \"!\" when its memory runs out, mostly after hours of idle mode. With 4 GB that comes about twice as late. Close HyperSpin first. HyperSpin.exe is backed up before it is changed.",
+        ).pack(fill="x", padx=6, pady=(4, 2))
+        row = self.ttk.Frame(memory)
+        row.pack(fill="x", padx=6, pady=(0, 6))
+        self._memory_btn = self.ttk.Button(row, text="Let it use 4 GB", command=self._change_hyperspin_memory)
+        self._memory_btn.pack(side="left")
+        self._memory_label = self._responsive_label(row, text="Checking HyperSpin.exe…")
+        self._memory_label.pack(side="left", fill="x", expand=True, padx=(8, 0))
+        self._memory_gb: Optional[int] = None
+
+        fold = self._idle_tour_fold = Fold(
+            self, frame, "Idle Tour settings", hint="How long it stays in a console, and which ones it never opens.",
+        )
+        fold.frame.pack(fill="x")
+        self._build_idle_tour_settings(fold.body)
+
+        self._tools_wheel_var.trace_add("write", lambda *_a: self._refresh_tool_status())
+        self._when_shown("Cabinet Tools", self._refresh_cabinet_tools)
         return frame
+
+    _TOOL_IN_SHORT = {
+        "refresh-favorites": "Refreshes the Favorites wheel",
+        "refresh-recently-played": "Refreshes the Recently Played wheel",
+        "refresh-most-played": "Refreshes the Most Played wheel",
+        "refresh-all": "Refreshes the three wheels",
+        "shut-down-cabinet": "Closes HyperSpin and shuts down Windows",
+        "restart-cabinet": "Closes HyperSpin and restarts Windows",
+        "exit-to-windows": "Closes HyperSpin and shows Windows",
+        "restart-button-lights": "Frees lights that blink or are stuck",
+        "set-windows-resolution": "Puts back HyperSpin's screen size",
+        "idle-tour": "Shows other consoles in idle mode",
+        "hyperspin-watchdog": "Restarts HyperSpin before it runs full",
+    }
+
+    def _tool_table(self, parent, helpers, *, height: int) -> Table:
+        """The check list of *helpers*, with a line below that says more about
+        the row picked."""
+        table = Table(self, parent, (
+            ("tool", "Tool", 180), ("does", "What it does", 250, True), ("status", "Installed", 170),
+        ), height=height, checks=True)
+        table.frame.pack(fill="x", padx=6, pady=(4, 0))
+        table.fill([(h.key, (h.name, self._TOOL_IN_SHORT.get(h.key) or self._tool_description(h), "…"))
+                    for h in helpers])
+        full = {h.key: self._tool_description(h) for h in helpers}
+        line = self._responsive_label(parent, text="Click a tool to read more about it here.")
+        line.configure(style="Dim.TLabel")
+        line.pack(fill="x", padx=6, pady=(2, 0))
+
+        def show_picked(_event=None) -> None:
+            picked = table.tree.selection()
+            if picked:
+                status = table.tree.set(picked[0], "status")
+                line.configure(text=f"{table.tree.set(picked[0], 'tool')}: {full[picked[0]]} "
+                                    f"{status[:1].upper()}{status[1:]}.")
+
+        table.tree.bind("<<TreeviewSelect>>", show_picked, add="+")
+        table.show_picked = show_picked
+        return table
+
+    def _refresh_cabinet_tools(self) -> None:
+        """Read again what is installed, and the settings nobody is changing."""
+        self._refresh_tool_status()
+        self._refresh_hyperspin_memory()
+        if self._idle_tour_form() == self._idle_tour_loaded:
+            self._load_idle_tour_settings()
+
+    # ── HyperSpin's memory ────────────────────────────────────────────────────
+
+    def _refresh_hyperspin_memory(self) -> None:
+        def show(report) -> None:
+            self._memory_gb = report["memory_gb"]
+            if self._memory_gb is None:
+                text = ("Set the HyperSpin folder on Setup first." if not report["exe"]
+                        else f"Couldn't check: {report['problem']}.")
+            else:
+                text = f"It can use {self._memory_gb} GB now."
+            self._memory_label.configure(text=text, style="Warn.TLabel" if self._memory_gb is None else "TLabel")
+            self._memory_btn.configure(text="Put it back to 2 GB" if self._memory_gb == 4 else "Let it use 4 GB")
+            self._memory_btn.state(["!disabled" if report["can_change"] else "disabled"])
+
+        def failed(exc) -> None:
+            self._memory_label.configure(text=f"Couldn't check HyperSpin.exe: {exc}", style="Warn.TLabel")
+
+        self._run_background(lambda: self._cli_json(["toolkit", "hyperspin-4gb", "--json"]), show, failed)
+
+    def _change_hyperspin_memory(self) -> None:
+        self._run_cli(
+            "spindoctor", ["toolkit", "hyperspin-4gb"] + (["--off"] if self._memory_gb == 4 else [])
+            + (["--apply"] if self._global_apply_var.get() else []),
+            on_complete=lambda _rc: self._refresh_hyperspin_memory(),
+        )
 
     # ── Idle Tour settings ────────────────────────────────────────────────────
 
@@ -16643,29 +16668,29 @@ class _SpinDoctorGUI:
     )
 
     def _build_idle_tour_settings(self, parent) -> None:
-        """Idle Tour's settings file as a form. Load reads it here; Save runs
+        """Idle Tour's settings file as a form, read when the page is shown. Save runs
         `toolkit idle-tour-settings`, which changes only those keys."""
-        lf = self.ttk.LabelFrame(parent, text="Idle Tour settings")
-        lf.pack(fill="x", padx=6, pady=(2, 8))
+        lf = parent
         self._help_text(
             lf,
-            text="While HyperSpin's own idle mode runs, Idle Tour changes wheels as a video ends: back to the main menu after the games or minutes in a console, and into the console just shown after the consoles or minutes on the main menu, whichever comes first (0 switches one off). On a game or console with no video, where HyperSpin would wait its whole idle time, it presses Down after the seconds set (0 = wait), and with its box checked also on a video that has already played since it came into the wheel, after the repeated-video seconds, so one clip copied to many games plays once per visit. Back on the main menu, where HyperSpin shows the console just left again, it steps that many places on at once, to a random console it may open, instead of playing that console's video a second time (0 = no step). If nothing has moved for the minutes set and the video is over, it presses Down once, so it can't stand still on one item for good (0 = off). Checked consoles are never opened. It keeps touring for as long as HyperSpin runs; its key presses count as input to Windows, so to let Windows turn the screen off, set Stop touring after to a number of minutes. Save writes these values to Idle Tour settings.ini at once and leaves the rest of the file as it is; the tour reads them when HyperSpin starts.",
-        ).pack(fill="x", padx=6, pady=(2, 4))
-        self._idle_tour_file_label = self.ttk.Label(lf, text="", foreground=_FG_DIM)
-        self._idle_tour_file_label.pack(anchor="w", padx=6, pady=(0, 2))
+            text="While HyperSpin's own idle mode runs, Idle Tour changes wheels as a video ends. It leaves a console after the games or minutes below, and opens a random one after the consoles or minutes on the main menu, whichever comes first. 0 turns a limit off. Its key presses count as input to Windows, so the screen never turns off by itself while it tours: for that, fill in Stop touring after.",
+        ).pack(fill="x", pady=(2, 2))
+        self._idle_tour_file_label = self._responsive_label(lf, text="Reading the settings…")
+        self._idle_tour_file_label.configure(style="Dim.TLabel")
+        self._idle_tour_file_label.pack(fill="x", pady=(0, 2))
 
         form = self.ttk.Frame(lf)
-        form.pack(fill="x", padx=6, pady=2)
+        form.pack(fill="x", pady=2)
         self._idle_tour_enabled_var = self.tk.BooleanVar(value=True)
         self.ttk.Checkbutton(
-            form, text="Enabled", variable=self._idle_tour_enabled_var,
-        ).grid(row=0, column=0, columnspan=5, sticky="w", pady=2)
+            form, text="Tour while HyperSpin's idle mode runs", variable=self._idle_tour_enabled_var,
+        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=2)
         self._idle_tour_vars = {n[0]: self.tk.StringVar() for n in self._IDLE_TOUR_NUMBERS}
         layout = (
             ("In a console", (("games_per_console", "games"), ("console_minutes", "minutes"))),
             ("On the main menu", (("consoles_on_main_menu", "consoles"), ("main_menu_minutes", "minutes"))),
             ("Stop touring after", (("tour_max_minutes", "minutes (0 = never)"),)),
-            ("No video: Down after", (("no_video_seconds", "seconds (0 = wait for HyperSpin)"),)),
+            ("On an item with no video, go on after", (("no_video_seconds", "seconds (0 = wait for HyperSpin)"),)),
         )
         tops = {n[0]: n[3] for n in self._IDLE_TOUR_NUMBERS}
         tops["repeat_seconds"] = 3600
@@ -16674,32 +16699,31 @@ class _SpinDoctorGUI:
 
         def number_row(row, label, boxes):
             self.ttk.Label(form, text=label).grid(row=row, column=0, sticky="w", padx=(0, 8), pady=2)
-            for col, (field, unit) in enumerate(boxes):
+            cell = self.ttk.Frame(form)
+            cell.grid(row=row, column=1, sticky="w", pady=2)
+            for field, unit in boxes:
                 self.ttk.Spinbox(
-                    form, from_=0, to=tops[field], textvariable=boxes_vars[field], width=6,
-                ).grid(row=row, column=1 + 2 * col, sticky="w", pady=2)
-                self.ttk.Label(form, text=unit).grid(
-                    row=row, column=2 + 2 * col, sticky="w", padx=(4, 16), pady=2,
-                )
+                    cell, from_=0, to=tops[field], textvariable=boxes_vars[field], width=6,
+                ).pack(side="left")
+                self.ttk.Label(cell, text=unit).pack(side="left", padx=(4, 12))
 
         for row, (label, boxes) in enumerate(layout, start=1):
             number_row(row, label, boxes)
         self._idle_tour_repeats_var = self.tk.BooleanVar(value=True)
         self.ttk.Checkbutton(
-            form, text="Down on a video that already played in this wheel "
-                       "(the same file under another game's name, or the same game again)",
+            form, text="Go on too when a video has already played on this visit to the wheel",
             variable=self._idle_tour_repeats_var,
-        ).grid(row=len(layout) + 1, column=0, columnspan=5, sticky="w", pady=2)
-        number_row(len(layout) + 2, "Repeated video: Down after",
+        ).grid(row=len(layout) + 1, column=0, columnspan=2, sticky="w", pady=2)
+        number_row(len(layout) + 2, "On such a repeat, go on after",
                    (("repeat_seconds", "seconds (empty = as with no video)"),))
-        number_row(len(layout) + 3, "Back on the main menu, step",
-                   (("return_spin_min", "to"), ("return_spin_max", "places on (0 = no step)")))
-        number_row(len(layout) + 4, "Nothing moves: Down after",
+        number_row(len(layout) + 3, "Back on the main menu, move",
+                   (("return_spin_min", "to"), ("return_spin_max", "places on (0 = don't move)")))
+        number_row(len(layout) + 4, "When nothing moves, go on after",
                    (("stall_minutes", "minutes (0 = off)"),))
 
-        self.ttk.Label(lf, text="Never open these consoles:").pack(anchor="w", padx=6, pady=(4, 0))
+        self.ttk.Label(lf, text="Never open these consoles:").pack(anchor="w", pady=(4, 0))
         skip_frame, skip_rows, skip_canvas = self._make_scrollable_frame(lf, horizontal=False)
-        skip_frame.pack(fill="x", padx=6, pady=(2, 2))
+        skip_frame.pack(fill="x", pady=(2, 2))
         self._idle_tour_skip_rows = skip_rows
         # Name -> its checkbox's variable, in the order shown.
         self._idle_tour_skip_vars: dict = {}
@@ -16714,20 +16738,18 @@ class _SpinDoctorGUI:
         skip_rows.bind("<Configure>", fit_skip_list, add="+")
         self._help_text(
             lf,
-            text="Check a console to keep the tour out of it. The list is HyperSpin's main menu; names on the skip list that aren't on it stay at the end. Wheels with no database are never opened either.",
-        ).pack(fill="x", padx=6, pady=(0, 2))
+            text="The list is HyperSpin's main menu, and then the names you skip that aren't on it. Wheels with no database are never opened either.",
+        ).pack(fill="x", pady=(0, 2))
 
-        btns = self.ttk.Frame(lf)
-        btns.pack(anchor="w", padx=6, pady=(4, 6))
+        buttons = self.ttk.Frame(lf)
+        buttons.pack(fill="x", pady=(4, 2))
         self.ttk.Button(
-            btns, text="Load current settings",
-            command=self._load_idle_tour_settings,
+            buttons, text="Save settings", command=self._save_idle_tour_settings,
         ).pack(side="left")
-        self.ttk.Button(
-            btns, text="Save settings",
-            command=self._save_idle_tour_settings,
-        ).pack(side="left", padx=6)
-        self._load_idle_tour_settings(announce=False)
+        self._help_text(
+            buttons, text="Saves at once, with Apply changes off too. The tour reads it when HyperSpin starts.",
+        ).pack(side="left", fill="x", expand=True, padx=(8, 0))
+        self._idle_tour_loaded = self._idle_tour_form()
 
     def _idle_tour_settings_path(self) -> Optional[Path]:
         from .idle_tour import settings_location
@@ -16737,63 +16759,69 @@ class _SpinDoctorGUI:
         except Exception:  # noqa: BLE001 — an unreadable Startup Script reads as "not installed"
             return None
 
-    def _load_idle_tour_settings(self, announce: bool = True) -> None:
+    def _load_idle_tour_settings(self) -> None:
         """Fill the form from the settings file (the defaults while there is
         none yet) and the skip list from Main Menu.xml."""
         from . import idle_tour as it
 
-        path = self._idle_tour_settings_path()
-        exists = path is not None and path.is_file()
-        settings = it.read_settings(path if exists else None)
-        kinds = {e.field: e.kind for e in it.EDITABLE}
-        self._idle_tour_enabled_var.set(settings.enabled)
-        self._idle_tour_repeats_var.set(settings.skip_repeat_videos)
-        for field, var in self._idle_tour_vars.items():
-            var.set(it.setting_text(kinds[field], getattr(settings, field)))
-        self._idle_tour_repeat_secs_var.set(it.setting_text(kinds["repeat_seconds"], settings.repeat_seconds))
+        request = self._idle_tour_request = getattr(self, "_idle_tour_request", 0) + 1
 
-        cfg = load_config()
-        on_menu: list = []
-        if (cfg.hyperspin_dir or "").strip():
-            try:
-                from . import mainmenu as _mm_mod
-                on_menu = [e.system for e in _mm_mod.load_main_menu(cfg).entries]
-            except Exception:  # noqa: BLE001 — no Main Menu.xml: only the skip list
-                on_menu = []
-        names: list = []
-        known: set = set()
-        for name in on_menu + list(settings.skip):   # each once, ignoring case
-            if name.casefold() not in known:
-                known.add(name.casefold())
-                names.append(name)
-        if names != list(self._idle_tour_skip_vars):
-            for row in self._idle_tour_skip_rows.winfo_children():
-                row.destroy()
-            self._idle_tour_skip_vars.clear()
-            for name in names:
-                var = self.tk.BooleanVar(master=self.root, value=False)
-                self._idle_tour_skip_vars[name] = var
-                self.ttk.Checkbutton(
-                    self._idle_tour_skip_rows, text=name, variable=var,
-                ).pack(anchor="w", padx=4)
-        for name, var in self._idle_tour_skip_vars.items():
-            var.set(settings.skips(name))
+        def work():
+            path = self._idle_tour_settings_path()
+            exists = path is not None and path.is_file()
+            settings = it.read_settings(path if exists else None)
+            cfg = load_config()
+            on_menu: list = []
+            if (cfg.hyperspin_dir or "").strip():
+                try:
+                    from . import mainmenu as _mm_mod
+                    on_menu = [e.system for e in _mm_mod.load_main_menu(cfg).entries]
+                except Exception:  # noqa: BLE001 — no Main Menu.xml: only the skip list
+                    on_menu = []
+            names: list = []
+            known: set = set()
+            for name in on_menu + list(settings.skip):   # each once, ignoring case
+                if name.casefold() not in known:
+                    known.add(name.casefold())
+                    names.append(name)
+            return self._idle_tour_file_text(path, exists), settings, names
 
-        self._idle_tour_loaded = self._idle_tour_form()
-        text = self._show_idle_tour_file(path)
-        if announce:
-            self._set_status("Idle Tour settings loaded." if exists else text)
+        def show(found) -> None:
+            if request != self._idle_tour_request:
+                return
+            text, settings, names = found
+            kinds = {e.field: e.kind for e in it.EDITABLE}
+            self._idle_tour_enabled_var.set(settings.enabled)
+            self._idle_tour_repeats_var.set(settings.skip_repeat_videos)
+            for field, var in self._idle_tour_vars.items():
+                var.set(it.setting_text(kinds[field], getattr(settings, field)))
+            self._idle_tour_repeat_secs_var.set(it.setting_text(kinds["repeat_seconds"], settings.repeat_seconds))
+            if names != list(self._idle_tour_skip_vars):
+                for row in self._idle_tour_skip_rows.winfo_children():
+                    row.destroy()
+                self._idle_tour_skip_vars.clear()
+                for name in names:
+                    var = self.tk.BooleanVar(master=self.root, value=False)
+                    self._idle_tour_skip_vars[name] = var
+                    self.ttk.Checkbutton(
+                        self._idle_tour_skip_rows, text=name, variable=var,
+                    ).pack(anchor="w", padx=4)
+            for name, var in self._idle_tour_skip_vars.items():
+                var.set(settings.skips(name))
+            self._idle_tour_loaded = self._idle_tour_form()
+            self._idle_tour_file_label.configure(text=text)
 
-    def _show_idle_tour_file(self, path: Optional[Path]) -> str:
+        self._run_background(work, show, lambda exc: self._idle_tour_file_label.configure(
+            text=f"Couldn't read the settings: {exc}"))
+
+    @staticmethod
+    def _idle_tour_file_text(path: Optional[Path], exists: bool) -> str:
         if path is None:
-            text = "Set the HyperSpin and RocketLauncher folders on the Setup tab first."
-        elif path.is_file():
-            text = f"File: {path}"
-        else:
-            text = (f"Not installed yet ({path}): install Idle Tour above first; "
-                    "until then these are the defaults.")
-        self._idle_tour_file_label.configure(text=text)
-        return text
+            return "Set the HyperSpin and RocketLauncher folders on Setup first."
+        if exists:
+            return f"File: {path}"
+        return ("Idle Tour isn't installed yet, so these are its defaults. Check it in Beside HyperSpin, "
+                "and click Add to startup.")
 
     def _idle_tour_form(self) -> list:
         """What the form holds, to tell whether something was typed since it was filled."""
@@ -16804,16 +16832,18 @@ class _SpinDoctorGUI:
     def _on_startup_tools_changed(self, _rc: int) -> None:
         self._refresh_tool_status()
         if self._idle_tour_form() == self._idle_tour_loaded:
-            self._load_idle_tour_settings(announce=False)
-        else:
-            self._show_idle_tour_file(self._idle_tour_settings_path())
+            self._load_idle_tour_settings()
+        else:       # what was typed stays; only the line with the file is read again
+            path = self._idle_tour_settings_path()
+            self._idle_tour_file_label.configure(
+                text=self._idle_tour_file_text(path, path is not None and path.is_file()))
 
     def _save_idle_tour_settings(self) -> None:
         path = self._idle_tour_settings_path()
         if path is None or not path.is_file():
             self._flash_validation(
-                "Install Idle Tour first (check it, then Add to HyperSpin's startup): "
-                "that writes its settings file."
+                "Install Idle Tour first: check it in Beside HyperSpin, and click Add to startup. "
+                "That writes its settings file."
             )
             return
         args = ["toolkit", "idle-tour-settings", "--settings", str(path),
@@ -16848,37 +16878,13 @@ class _SpinDoctorGUI:
         self._run_cli(
             "spindoctor", args,
             # A save that failed leaves the form as typed, to try again.
-            on_complete=lambda rc: rc == 0 and self._load_idle_tour_settings(announce=False),
+            on_complete=lambda rc: rc == 0 and self._load_idle_tour_settings(),
         )
-
-    def _build_tool_checklist(self, parent, helpers) -> None:
-        """One row per tool: its checkbox, what it does and where it is
-        installed, all shown without hovering."""
-        grid = self.ttk.Frame(parent)
-        grid.pack(fill="x", padx=6, pady=(2, 4))
-        grid.columnconfigure(1, weight=3)
-        grid.columnconfigure(2, weight=2)
-        for column, heading in enumerate(("Tool", "What it does", "Status")):
-            self.ttk.Label(grid, text=heading, style="Help.TLabel").grid(
-                row=0, column=column, sticky="w", padx=(0, 12), pady=(0, 2),
-            )
-        for row, helper in enumerate(helpers, start=1):
-            var = self.tk.BooleanVar(value=False)
-            self._tools_pick_vars[helper.key] = var
-            self.ttk.Checkbutton(grid, text=helper.name, variable=var).grid(
-                row=row, column=0, sticky="nw", padx=(0, 12), pady=1,
-            )
-            self._responsive_label(
-                grid, text=self._tool_description(helper),
-            ).grid(row=row, column=1, sticky="new", padx=(0, 12), pady=1)
-            status = self._responsive_label(grid, text="")
-            status.grid(row=row, column=2, sticky="new", pady=1)
-            self._tools_status_labels[helper.key] = status
 
     @staticmethod
     def _tool_description(helper) -> str:
-        """The helper's summary as a sentence; the group heading already says
-        a startup tool starts with HyperSpin."""
+        """The helper's summary as a sentence; the box a startup tool is in
+        already says that it starts with HyperSpin."""
         text = helper.summary.replace(" (starts with HyperSpin)", "")
         return text[:1].upper() + text[1:] + "."
 
@@ -16888,60 +16894,40 @@ class _SpinDoctorGUI:
             wheel = wheel[:-len(_NOT_IN_WHEEL_SUFFIX)].strip()
         return wheel
 
-    def _on_tools_wheel_changed(self) -> None:
-        wheel = self._tools_wheel_name()
-        target = f"{wheel} wheel" if wheel else "wheel"
-        self._tools_wheel_install_btn.configure(text=f"Install into {target}")
-        self._tools_wheel_uninstall_btn.configure(text=f"Uninstall from {target}")
-        self._refresh_tool_status()
-
     def _refresh_tool_status(self) -> None:
         """Show where each tool is installed (read-only)."""
-        labels = getattr(self, "_tools_status_labels", None)
-        if not labels:
+        tables = [t for t in (getattr(self, "_tools_table", None), getattr(self, "_startup_table", None)) if t]
+        if not tables:
             return
         from .toolkit_status import NOT_INSTALLED, statuses
 
-        try:
-            outdir = self._tools_outdir_var.get().strip()
-            found = statuses(load_config(), self._tools_wheel_name(),
-                             Path(outdir) if outdir else None)
-        except Exception as exc:  # noqa: BLE001 - no config yet, etc.: say so in the list
-            found = {key: f"couldn't check: {exc}" for key in labels}
-        for key, label in labels.items():
-            text = found.get(key, "")
-            if text.startswith(NOT_INSTALLED):
-                style = "Help.TLabel"
-            elif text.startswith(("files only", "couldn't")) or ", but " in text:
-                style = "Warn.TLabel"
-            else:
-                style = "TLabel"
-            try:
-                label.configure(text=text, style=style)
-            except Exception:  # noqa: BLE001 - the page is being torn down
+        request = self._tool_status_request = getattr(self, "_tool_status_request", 0) + 1
+        wheel, outdir = self._tools_wheel_name(), self._tools_outdir_var.get().strip()
+
+        def show(found) -> None:
+            if request != self._tool_status_request:
                 return
+            for table in tables:
+                for key in table.tree.get_children():
+                    text = f"couldn't check: {found}" if isinstance(found, Exception) else found.get(key, "")
+                    if text.startswith(NOT_INSTALLED):
+                        tags = ()
+                    elif text.startswith(("files only", "couldn't")) or ", but " in text:
+                        tags = ("warn",)
+                    else:
+                        tags = ("ok",)
+                    table.tree.set(key, "status", text)
+                    table.tree.item(key, tags=tags)
+                table.show_picked()
 
-    def _checked_tool_helpers(self, button: str, helpers=None):
-        """The tools checked among *helpers* (default: all), or None (after a
-        status-bar prompt) when none are."""
-        from .toolkit_helpers import HELPERS
+        self._run_background(lambda: statuses(load_config(), wheel, Path(outdir) if outdir else None), show, show)
 
-        pool = HELPERS if helpers is None else helpers
-        picked = [h for h in pool if self._tools_pick_vars[h.key].get()]
+    def _checked_tools(self, table: Table, helpers):
+        """The tools checked in *table*, or None (after a status-bar prompt) when none are."""
+        keys = set(table.checked())
+        picked = [h for h in helpers if h.key in keys]
         if not picked:
-            others = [h for h in HELPERS if h not in pool and self._tools_pick_vars[h.key].get()]
-            if others and all(h.startup for h in others):
-                self._flash_validation(
-                    "Idle Tour and HyperSpin Watchdog start with HyperSpin, not from a "
-                    "wheel: use Add to HyperSpin's startup for them."
-                )
-            elif others:
-                self._flash_validation(
-                    f"{button} is for Idle Tour and HyperSpin Watchdog: check them under "
-                    "Start with HyperSpin. Wheel tools go in with the buttons under their list."
-                )
-            else:
-                self._flash_validation(f"Check at least one tool before clicking {button}.")
+            self._flash_validation("Check at least one tool in the list above the button first.")
             return None
         return picked
 
@@ -16953,34 +16939,67 @@ class _SpinDoctorGUI:
         apply_var = self._global_apply_var
         return bool(apply_var is not None and apply_var.get())
 
-    def _run_install_tools(self) -> None:
+    def _tools_folder_args(self) -> "list[str]":
+        outdir = self._tools_outdir_var.get().strip()
+        return ["--output-dir", outdir] if outdir else []
+
+    def _tools_target_args(self) -> "Optional[list[str]]":
+        """The options for where the wheel tools go, or None (after a prompt) without a wheel."""
+        if self._tools_where_var.get() == "folder":
+            return self._tools_folder_args()
+        wheel = self._tools_wheel_name()
+        if not wheel:
+            self._flash_validation("Pick the wheel first, such as Toolkit, or pick In a folder.")
+            return None
+        return ["--add-to-system", wheel]
+
+    def _install_checked_tools(self) -> None:
         from .toolkit_helpers import WHEEL_HELPERS
 
-        picked = self._checked_tool_helpers("Install for the Tools menu", WHEEL_HELPERS)
-        if picked is None:
+        picked = self._checked_tools(self._tools_table, WHEEL_HELPERS)
+        target = None if picked is None else self._tools_target_args()
+        if target is None:
             return
-        args = ["install-tools"] + self._tool_args(picked)
-        outdir = self._tools_outdir_var.get().strip()
-        if outdir:
-            args += ["--output-dir", outdir]
-        # Without --apply install-tools only shows what it would write.
-        if self._tools_apply():
-            args.append("--apply")
-        self._run_cli("spindoctor", args, on_complete=lambda _rc: self._refresh_tool_status())
+        # Without --apply install-tools only shows what it would change.
+        self._run_cli("spindoctor", ["install-tools"] + self._tool_args(picked) + target
+                      + (["--apply"] if self._tools_apply() else []),
+                      on_complete=lambda _rc: self._refresh_tool_status())
+
+    def _uninstall_checked_tools(self) -> None:
+        from .toolkit_helpers import WHEEL_HELPERS
+
+        picked = self._checked_tools(self._tools_table, WHEEL_HELPERS)
+        target = None if picked is None else self._tools_target_args()
+        if target is None:
+            return
+        on_wheel = self._tools_where_var.get() != "folder"
+        wheel = self._tools_wheel_name()
+        if self._tools_apply() and not self.messagebox.askyesno(
+            "Uninstall these tools?",
+            (f"Take {'this tool' if len(picked) == 1 else f'these {len(picked)} tools'} off the {wheel} wheel?\n\n"
+             if on_wheel else
+             f"Delete the files of {'this tool' if len(picked) == 1 else f'these {len(picked)} tools'} from the "
+             "folder?\n\n")
+            + "\n".join(f"  • {h.name}" for h in picked) + "\n\n"
+            + ("Their .bat and .ini files are deleted, and their entries leave the wheel. "
+               if on_wheel else "If you added them in HyperHQ > Tools, take them off there too. ")
+            + "Install checked puts them back.",
+        ):
+            return
+        self._run_cli("spindoctor", ["uninstall-tools"] + self._tool_args(picked) + target
+                      + (["--apply"] if self._tools_apply() else []),
+                      on_complete=lambda _rc: self._refresh_tool_status())
 
     def _run_install_startup_tools(self) -> None:
         from .toolkit_helpers import STARTUP_HELPERS
 
-        picked = self._checked_tool_helpers("Add to HyperSpin's startup", STARTUP_HELPERS)
+        picked = self._checked_tools(self._startup_table, STARTUP_HELPERS)
         if picked is None:
             return
         wait = self._parse_autorun_delay(self._startup_wait_var)
         if wait == -1:
             return
-        args = ["install-tools"] + self._tool_args(picked)
-        outdir = self._tools_outdir_var.get().strip()
-        if outdir:
-            args += ["--output-dir", outdir]
+        args = ["install-tools"] + self._tool_args(picked) + self._tools_folder_args()
         if wait is not None:
             args += ["--after-intro-minutes", str(wait)]
         # Without --apply nothing is written, the Startup Script included.
@@ -16991,223 +17010,23 @@ class _SpinDoctorGUI:
     def _run_uninstall_startup_tools(self) -> None:
         from .toolkit_helpers import STARTUP_HELPERS
 
-        picked = self._checked_tool_helpers("Remove from HyperSpin's startup", STARTUP_HELPERS)
+        picked = self._checked_tools(self._startup_table, STARTUP_HELPERS)
         if picked is None:
             return
         if self._tools_apply() and not self.messagebox.askyesno(
-            "Confirm removal",
+            "Stop starting these with HyperSpin?",
             "Stop starting these with HyperSpin?\n\n"
             + "\n".join(f"  • {h.name}" for h in picked) + "\n\n"
             "This takes their entries out of HyperSpin's Startup Script (after a "
             "backup) and deletes their .bat and settings files.",
         ):
             return
-        args = ["uninstall-tools"] + self._tool_args(picked)
-        outdir = self._tools_outdir_var.get().strip()
-        if outdir:
-            args += ["--output-dir", outdir]
+        args = ["uninstall-tools"] + self._tool_args(picked) + self._tools_folder_args()
         if self._tools_apply():
             args.append("--apply")
         self._run_cli("spindoctor", args, on_complete=self._on_startup_tools_changed)
 
-    def _run_install_tools_into_wheel(self) -> None:
-        from .toolkit_helpers import WHEEL_HELPERS
-
-        wheel = self._tools_wheel_name()
-        if not wheel:
-            self._flash_validation(
-                "Pick the wheel to install into (e.g. 'Toolkit') first."
-            )
-            return
-        picked = self._checked_tool_helpers(f"Install into {wheel} wheel", WHEEL_HELPERS)
-        if picked is None:
-            return
-        args = ["install-tools"] + self._tool_args(picked) + ["--add-to-system", wheel]
-        # Without --apply install-tools only shows what it would change.
-        if self._tools_apply():
-            args.append("--apply")
-        self._run_cli("spindoctor", args, on_complete=lambda _rc: self._refresh_tool_status())
-
-    def _run_uninstall_tools_from_wheel(self) -> None:
-        from .toolkit_helpers import WHEEL_HELPERS
-
-        wheel = self._tools_wheel_name()
-        if not wheel:
-            self._flash_validation(
-                "Pick the wheel to uninstall from (e.g. 'Toolkit') first."
-            )
-            return
-        picked = self._checked_tool_helpers(f"Uninstall from {wheel} wheel", WHEEL_HELPERS)
-        if picked is None:
-            return
-        if self._tools_apply() and not self.messagebox.askyesno(
-            "Confirm uninstall",
-            f"Remove these SpinDoctor tools from the '{wheel}' wheel?\n\n"
-            + "\n".join(f"  • {h.name}" for h in picked) + "\n\n"
-            "This deletes their .bat and .ini files from the PCLauncher "
-            "folder and removes their <game> entries from "
-            f"{wheel}.xml. This cannot be undone (except by installing "
-            "them again).",
-        ):
-            return
-        args = ["uninstall-tools"] + self._tool_args(picked) + ["--add-to-system", wheel]
-        if self._tools_apply():
-            args.append("--apply")
-        self._run_cli("spindoctor", args, on_complete=lambda _rc: self._refresh_tool_status())
-
-    # ── Auto-refresh on startup (Windows Task Scheduler) ──────────────────────
-
-    def _refresh_bat_path(self) -> Path:
-        """Path the refresh bat lives (or would live) at — always
-        ``~/.spindoctor/spindoctor-refresh-wheels.bat``. Does NOT create
-        the directory; only :func:`_write_refresh_bat` does that, so
-        computing this path for a staleness check never touches disk."""
-        return Path.home() / ".spindoctor" / "spindoctor-refresh-wheels.bat"
-
-    def _refresh_exe_refs(self) -> "tuple[str, str, str]":
-        """Command tokens for fav/recent/stats against the *currently
-        running* install — frozen: this EXE's embedded workers; source:
-        bare command names. Shared by :func:`_write_refresh_bat` and the
-        staleness check in :func:`_refresh_autorefresh_status` so the two
-        can never drift out of sync with each other."""
-        from ._runtime import tool_command_text
-
-        return tuple(tool_command_text(name) for name in (
-            "spindoctor-fav", "spindoctor-recent", "spindoctor-stats",
-        ))
-
-    def _write_refresh_bat(self, after_intro_minutes: Optional[float] = None) -> Path:
-        """Write spindoctor-refresh-wheels.bat and return its path.
-
-        It first waits until *after_intro_minutes* (default 2) after
-        HyperSpin's intro has ended (:mod:`spindoctor.startup_wait`), before
-        any SpinDoctor EXE loads.
-
-        Always written to ``~/.spindoctor/`` — the same stable location
-        ``config.json`` already uses — regardless of frozen/source
-        install. NOT next to the frozen exe: portable Windows installs
-        unzip each release into its own version-numbered folder (e.g.
-        ``spindoctor-win10-v2.11.0\\``), so a bat/vbs pair stored there
-        gets silently orphaned the next time the cabinet owner upgrades
-        into a new folder — the registered Task Scheduler entry would
-        keep pointing at a script that may no longer exist. Writing here
-        instead means the Task Scheduler task's target path never needs
-        to change across upgrades; only its *contents* (which reference
-        the executable's embedded workers on a frozen install) need a refresh
-        — re-click "Enable auto-run" once after upgrading.
-
-        Each sub-command is wrapped with ``START /LOW /B /WAIT`` so the
-        spindoctor executables run at Windows IDLE process priority — they
-        only consume CPU cycles that HyperSpin and RocketLauncher don't
-        need, keeping the cabinet fully responsive during the refresh.
-        Tracks a FAILED flag across all three steps (rather than just the
-        last command's errorlevel) and exits with it, so Task Scheduler's
-        Last Result reflects a failure in *any* step, not only the last.
-        On a frozen install it first quits quietly if the EXE is gone:
-        otherwise each ``start`` makes Windows show "Windows cannot find
-        ..." on the cabinet screen at every log on (three of them).
-        """
-        from . import autostart
-        from ._runtime import missing_exe_guard
-        from .startup_wait import task_lines
-
-        bat_dir = Path.home() / ".spindoctor"
-        bat_dir.mkdir(parents=True, exist_ok=True)
-        fav, recent, stats = self._refresh_exe_refs()
-        lines = (
-            "@echo off\r\n"
-            f"{missing_exe_guard()}"
-            f"{task_lines(after_intro_minutes)}"
-            "set FAILED=0\r\n"
-            f'start /LOW /B /WAIT "" {fav} rebuild --apply\r\n'
-            "if errorlevel 1 set FAILED=1\r\n"
-            f'start /LOW /B /WAIT "" {recent} rebuild --apply\r\n'
-            "if errorlevel 1 set FAILED=1\r\n"
-            f'start /LOW /B /WAIT "" {stats} build-wheel --apply\r\n'
-            "if errorlevel 1 set FAILED=1\r\n"
-            "exit /b %FAILED%\r\n"
-        )
-        bat_path = self._refresh_bat_path()
-        autostart.write_task_bat(bat_path, lines)
-        return bat_path
-
-    def _write_vbs_shim(self, bat_path: Path) -> Path:
-        """Write a VBScript shim that invokes *bat_path* in a hidden window.
-
-        ``wscript.exe //B shim.vbs`` is the task's actual /TR command.  The
-        VBS calls ``WshShell.Run(bat, 0, True)`` — window style 0 = hidden,
-        bWaitOnReturn = True — so no cmd.exe console window ever surfaces on
-        the cabinet screen during the scheduled refresh.
-
-        Embeds *bat_path*'s full, already-known absolute path directly
-        rather than having the VBS re-derive its own folder at runtime —
-        the previous approach had a real, confirmed-on-a-real-cabinet bug
-        (see ``spindoctor/introvideo.py``'s ``_write_swap_vbs``, which had
-        the identical pattern): a backslash-escaping mistake in the
-        Python source building the VBS's `InStrRev` search argument made
-        it search for two consecutive backslashes instead of one, which
-        never matches a normal single-backslash Windows path, so the
-        computed bat path silently collapsed to a bare filename with no
-        folder. That only "worked" when double-clicked (Explorer sets the
-        working directory to the file's own folder) and silently failed
-        every time Task Scheduler ran the identical command (which does
-        not use that folder as an action's working directory). Embedding
-        the full path removes the dependency on working directory, and
-        this whole class of bug, entirely. Also captures ``ws.Run``'s
-        return value and exits with it via ``WScript.Quit`` so Task
-        Scheduler's Last Result reflects whether the refresh actually
-        succeeded, instead of always reporting 0.
-        """
-        from . import autostart
-
-        vbs_content = (
-            "' SpinDoctor wheel-refresh hidden launcher\r\n"
-            "' Generated by spindoctor-gui — do not edit.\r\n"
-            'Set ws = CreateObject("WScript.Shell")\r\n'
-            f'rc = ws.Run(Chr(34) & "{bat_path}" & Chr(34), 0, True)\r\n'
-            "WScript.Quit(rc)\r\n"
-        )
-        return autostart.write_task_vbs(bat_path, vbs_content)
-
-    def _autorefresh_command(self, vbs_path: Path) -> str:
-        # schtasks /TR has a 261-character hard limit.  Embedding three
-        # full exe paths in a PowerShell one-liner easily blows past that
-        # on cabinet installs where the SpinDoctor folder lives under a
-        # long user path.  Solution: write a companion bat + VBS pair and
-        # point the task at the VBS.
-        # "wscript.exe //B path" is ~24 chars + the vbs path — stays
-        # short regardless of install location.
-        # //B suppresses any MsgBox / InputBox dialogs the script might
-        # accidentally trigger; the VBS itself uses ws.Run(..., 0, True)
-        # so no console window ever appears on the cabinet screen.
-        return f'wscript.exe //B "{vbs_path}"'
-
-    def _repair_refresh_task(self) -> bool:
-        """Point the wheel-refresh logon task at this EXE when the one it runs is gone.
-
-        Same rule as :func:`spindoctor.introvideo.repair_autorun`: frozen
-        installs only, and only when the program the ``.bat`` runs no longer
-        exists, so two installs side by side never take the task from each
-        other. Rewrites the ``.bat`` and ``.vbs`` in place, keeping its wait;
-        the task still runs the same ``.vbs``, so Task Scheduler is left
-        alone. A ``.vbs`` that can't find the ``.bat`` is rewritten alone.
-        Returns True when it rewrote either.
-        """
-        from . import autostart
-        from .startup_wait import bat_minutes
-
-        if not getattr(sys, "frozen", False):
-            return False
-        bat_path = self._refresh_bat_path()
-        exe_gone = autostart.runs_missing_exe(bat_path)
-        if not exe_gone and not autostart.vbs_misses_bat(bat_path):
-            return False
-        if not autostart.task_exists():
-            return False
-        if exe_gone:
-            self._write_refresh_bat(bat_minutes(bat_path))
-        self._write_vbs_shim(bat_path)
-        return True
+    # ── What Windows runs at login ────────────────────────────────────────────
 
     def _repair_logon_tasks(self) -> None:
         """At launch, point the wheel-refresh and intro-video logon tasks at
@@ -17216,16 +17035,16 @@ class _SpinDoctorGUI:
         ``schtasks.exe``. Without it, an upgrade that renamed or moved the EXE
         (3.4.0 renamed ``spindoctor-gui.exe``) left Windows showing "Windows
         cannot find ..." at every log on, once per command the tasks run,
-        until the owner found and re-clicked Enable auto-run."""
+        until the owner found the page and turned it on again."""
         if not getattr(sys, "frozen", False):
             return
 
         def work():
-            from . import introvideo
+            from . import autorefresh, introvideo
 
             fixed = []
             for name, repair in (
-                ("wheel refresh", self._repair_refresh_task),
+                ("wheel refresh", autorefresh.repair),
                 ("intro video", introvideo.repair_autorun),
             ):
                 try:
@@ -17249,75 +17068,6 @@ class _SpinDoctorGUI:
 
         self._run_background(work, done, lambda _exc: None)
 
-    def _refresh_autorefresh_status(self, *, op_failed: bool = False) -> None:
-        """Update the always-visible status label without requiring a click —
-        mirrors the Intro Video tab's auto-run status label. Guarded with
-        getattr since the label only exists on win32 (see _build_tools_tab).
-
-        Also detects a stale registration: the task is enabled, but the
-        generated .bat no longer reflects the currently-running install
-        (missing outright, or — frozen installs only — doesn't reference
-        this executable's embedded workers, e.g.
-        after upgrading into a new version folder without re-clicking
-        Enable auto-run), or its .vbs can't find the .bat. The first isn't
-        checked on a source install: the .bat calls bare command names
-        there, nothing version-specific to go stale.
-
-        `op_failed=True` is passed by the Enable path when registration just
-        failed (e.g. access denied without admin). A failed `/Create` can't
-        overwrite a task left over from an earlier attempt, so
-        `task_exists()` would still report it and the label would misleadingly
-        read "enabled". When the enable failed we never show plain "enabled":
-        a lingering task is reported as "Outdated" (needs re-running as admin),
-        and no task as "disabled".
-        """
-        label = getattr(self, "_autorefresh_status_label", None)
-        if label is None:
-            return
-        request_attr = "_autorefresh_status_label_request"
-        request = getattr(self, request_attr, 0) + 1
-        setattr(self, request_attr, request)
-
-        def work():
-            from . import autostart
-            try:
-                registered = autostart.task_exists()
-            except autostart.NotSupportedError:
-                return dict(text="Status: not available (Windows only)", style="TLabel")
-            except RuntimeError as exc:
-                return dict(text=f"Status: unknown ({exc})", style="Warn.TLabel")
-            if not registered:
-                return dict(text="Status: disabled", style="TLabel")
-            if op_failed:
-                return dict(
-                    text="Outdated: run Enable auto-run as Administrator",
-                    style="Warn.TLabel",
-                )
-            bat_path = self._refresh_bat_path()
-            stale = autostart.vbs_misses_bat(bat_path)
-            if not stale and getattr(sys, "frozen", False):
-                if not bat_path.exists():
-                    stale = True
-                else:
-                    bat_text = autostart.read_task_bat(bat_path)
-                    stale = not all(ref in bat_text for ref in self._refresh_exe_refs())
-            if stale:
-                return dict(
-                    text="Outdated: Enable auto-run to fix",
-                    style="Warn.TLabel",
-                )
-            else:
-                return dict(text="Status: enabled", style="TLabel")
-
-        def done(options):
-            if getattr(self, request_attr, None) == request:
-                label.configure(**options)
-
-        self._run_background(work, done, lambda _exc: None)
-
-    def _parse_delay_minutes(self) -> "Optional[float]":
-        return self._parse_autorun_delay(self._tools_delay_var)
-
     def _parse_autorun_delay(self, var) -> "Optional[float]":
         from .startup_wait import MAX_MINUTES
 
@@ -17330,242 +17080,60 @@ class _SpinDoctorGUI:
             return -1  # sentinel: caller should bail
         return float(raw) if "." in raw else int(raw)
 
-    def _schedule_autorefresh(self) -> None:
-        from . import autostart
-        from .startup_wait import bat_minutes
-        delay = self._parse_delay_minutes()
-        if delay == -1:
-            return
-        if delay is None:
-            delay = bat_minutes(self._refresh_bat_path())
-        if not self._global_apply_var.get():
-            bat_path = self._refresh_bat_path()
-            self._preview_autorefresh(
-                f"autorefresh schedule --delay-minutes {delay:g}",
-                f"Would write {bat_path} and {bat_path.with_suffix('.vbs')}\n"
-                f"Would register Task Scheduler task '{autostart.DEFAULT_LOGON_TASK}', which refreshes the "
-                f"wheels {delay:g} minute(s) after HyperSpin's intro video ends.\n")
-            return
-        # Build a command string that mirrors the Intro Video auto-run row
-        # in the Logs tab: a verb + the delay argument, echoed as a `$ …`
-        # header before the operational output. Keeps the two auto-run
-        # features visually consistent in the history even though this one
-        # runs in-process rather than shelling out to the CLI.
-        argv_str = f"autorefresh schedule --delay-minutes {delay:g}"
-        started_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        record = _RunRecord(
-            started_at=started_at,
-            argv_str=argv_str,
-            dry_run=False,
-        )
-        record.command_slug = "autorefresh_schedule"
-        header = f"$ {argv_str}\n"
-        self._append_output(header)
-        record.append(header)
-        try:
-            bat_path = self._write_refresh_bat(delay)
-            vbs_path = self._write_vbs_shim(bat_path)
-            bat_text = (
-                f"[Auto-refresh] wrote launcher bat → {bat_path}\n"
-                f"[Auto-refresh] wrote hidden-run shim → {vbs_path}\n"
-            )
-            self._append_output(bat_text)
-            record.append(bat_text)
-            result = autostart.create_logon_task(
-                self._autorefresh_command(vbs_path),
-            )
-        except autostart.NotSupportedError as exc:
-            self._flash_validation(str(exc))
-            return
-        except (ValueError, RuntimeError, OSError) as exc:
-            summary = (
-                "Could not write bat/vbs file"
-                if isinstance(exc, OSError)
-                else "Could not schedule task"
-            )
-            # Route to the Output panel + History (failed run) instead of a
-            # modal dialog — the error stays visible in the log, and the
-            # status label is refreshed with op_failed so it never reads
-            # "enabled" when registration actually failed.
-            err_text = f"[error] {summary}: {exc}\n"
-            self._append_output(err_text)
-            record.append(err_text)
-            record.exit_code = 1
-            self._run_history.append(record)
-            self._refresh_logs_tab()
-            self._flash_status(f"{summary} — see Output/Logs.")
-            self._refresh_autorefresh_status(op_failed=True)
-            return
-        task_text = (
-            f"[Task Scheduler] created '{result.name}' → "
-            f"{result.command}\n{result.output}\n"
-            f"Launcher bat: {bat_path}\n"
-            f"Hidden-run shim: {vbs_path}\n"
-            "Reboot or log out and back in to activate it.\n"
-        )
-        self._append_output(task_text)
-        record.append(task_text)
-        record.exit_code = 0
-        self._run_history.append(record)
-        self._refresh_logs_tab()
-        self._flash_status(f"Auto-refresh task '{result.name}' registered.")
-        self._refresh_autorefresh_status()
-
-    def _preview_autorefresh(self, argv_str: str, text: str) -> None:
-        """Say in Output and History what an auto-run button would do with Apply changes on."""
-        record = _RunRecord(
-            started_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"), argv_str=argv_str, dry_run=True)
-        record.command_slug = argv_str.split(" --")[0].replace(" ", "_")
-        text = f"[DRY RUN] {argv_str}\n{text}Nothing written: Apply changes is off.\n"
-        self._append_output(text)
-        record.append(text)
-        record.exit_code = 0
-        self._run_history.append(record)
-        self._refresh_logs_tab()
-        self._flash_status("[DRY RUN] Nothing changed. Turn on Apply changes and click again to commit.")
-
-    def _remove_autorefresh(self) -> None:
-        from . import autostart
-        started_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        try:
-            if not autostart.task_exists():
-                self._flash_status(
-                    f"No task named '{autostart.DEFAULT_LOGON_TASK}' is "
-                    "registered — nothing to remove.",
-                )
-                return
-            if not self._global_apply_var.get():
-                self._preview_autorefresh(
-                    "autorefresh remove",
-                    f"Would remove Task Scheduler task '{autostart.DEFAULT_LOGON_TASK}'.\n")
-                return
-            output = autostart.delete_logon_task()
-        except autostart.NotSupportedError as exc:
-            self._flash_validation(str(exc))
-            return
-        except RuntimeError as exc:
-            self._report_action_error(
-                "autorefresh remove", "Could not remove task", str(exc),
-            )
-            return
-        header = "$ autorefresh remove\n"
-        output_text = f"[Task Scheduler] removed task.\n{output}\n"
-        self._append_output(header + output_text)
-        record = _RunRecord(
-            started_at=started_at,
-            argv_str="autorefresh remove",
-            dry_run=False,
-        )
-        record.command_slug = "autorefresh_remove"
-        record.append(header + output_text)
-        record.exit_code = 0
-        self._run_history.append(record)
-        self._refresh_logs_tab()
-        self._flash_status("Auto-refresh task deleted.")
-        self._refresh_autorefresh_status()
-
     # ── Intro Video tab ───────────────────────────────────────────────────────
 
     def _build_introvideo_tab(self, parent):
         frame = self.ttk.Frame(parent, padding=12)
+        top = self.ttk.Frame(frame)
+        top.pack(fill="x")
+        self.ttk.Button(top, text="↻", width=3, command=self._refresh_introvideo).pack(side="right")
+        self._introvideo_next_label = self._responsive_label(top, text="Plays next: reading the videos…")
+        self._introvideo_next_label.configure(font="TkHeadingFont")
+        self._introvideo_next_label.pack(side="left", fill="x", expand=True)
+        self._introvideo_count_label = self._responsive_label(frame, text="")
+        self._introvideo_count_label.configure(style="Dim.TLabel")
+        self._introvideo_count_label.pack(fill="x", pady=(2, 4))
+        self._introvideo_setup_note = self._responsive_label(frame, text="")
+        self._introvideo_setup_note.configure(style="Warn.TLabel")
+
+        table = self._introvideo_table = Table(self, frame, (
+            ("file", "File", 340, True), ("length", "Length", 80), ("state", "State", 260),
+        ), height=12, selectmode="extended", empty="Reading the videos…", can_clear=True)
+        self._introvideo_list_frame = table.frame
+        table.frame.pack(fill="x")
+        self._introvideo_tree = table.tree
+        self._introvideo_videos: dict[str, object] = {}
+        table.tree.bind("<<TreeviewSelect>>", lambda _e: self._show_introvideo_buttons(), add="+")
+        hint = self._responsive_label(
+            frame, text="No video picked: the button plays a random one. To pick none again, click the picked video a second time, click below the list, or press Esc. Ctrl or Shift picks several.",
+        )
+        hint.configure(style="Dim.TLabel")
+        hint.pack(fill="x", pady=(4, 0))
+
+        buttons = self.ttk.Frame(frame)
+        buttons.pack(fill="x", pady=(6, 8))
+        self.ttk.Button(buttons, text="Add videos", command=self._introvideo_add).pack(side="left")
+        self._introvideo_play_btn = self.ttk.Button(
+            buttons, style="Main.TButton", command=self._introvideo_play_next)
+        self._introvideo_play_btn.pack(side="left", padx=(6, 0))
+        self._introvideo_toggle_btn = self.ttk.Button(buttons, command=self._introvideo_toggle)
+        self._introvideo_toggle_btn.pack(side="left", padx=(6, 0))
+        self._introvideo_convert_btn = self.ttk.Button(buttons, command=self._introvideo_convert)
+        self._introvideo_convert_btn.pack(side="left", padx=(6, 0))
+        self._show_introvideo_buttons()
+
+        login = self.ttk.LabelFrame(frame, text="New intro after each login")
+        login.pack(fill="x", pady=(0, 8))
+        self._introvideo_login = LoginTask(
+            self, login, on="On: picks a random video", off="Off.", elsewhere="This works only in Windows.",
+            after="minutes after the intro ends",
+            save=self._introvideo_install_autorun, turn_off=self._introvideo_uninstall_autorun,
+        )
+        self._introvideo_login.frame.pack(fill="x", padx=6, pady=(4, 2))
         self._help_text(
-            frame,
-            text="The pool folder on Setup contains enabled intro videos. Add copies videos in; Remove moves them to Disabled; Restore enables them again. Use Ctrl/Shift to select several. Use selected makes the video selected in the list the intro; Swap now picks a random enabled one. Auto-run picks a random one too, so disable it to keep the video you chose.",
-        ).pack(fill="x", pady=(0, 10))
-
-        self._introvideo_setup_note = self.ttk.Label(
-            frame, text="", foreground=_FG_DIM, wraplength=self._px(860), justify="left",
-        )
-
-        list_lf = self._introvideo_list_frame = self.ttk.LabelFrame(frame, text="Videos")
-        list_lf.pack(fill="both", expand=True, pady=(0, 8))
-
-        tree_frame = self.ttk.Frame(list_lf)
-        tree_frame.pack(fill="both", expand=True, padx=6, pady=(6, 4))
-        tree_frame.columnconfigure(0, weight=1)
-        tree_frame.rowconfigure(0, weight=1)
-
-        columns = ("status", "length", "plays")
-        tree = self.ttk.Treeview(
-            tree_frame, columns=columns, show="tree headings", height=12,
-            selectmode="extended",
-        )
-        tree.heading("#0", text="File")
-        tree.heading("status", text="Status")
-        tree.heading("length", text="Length")
-        tree.heading("plays", text="Plays in HyperSpin")
-        tree.column("#0", width=self._px(380))
-        tree.column("status", width=self._px(100), anchor="center")
-        tree.column("length", width=self._px(90), anchor="e")
-        tree.column("plays", width=self._px(320))
-        tscroll = self._vertical_scrollbar(tree_frame, tree)
-        tree.grid(row=0, column=0, sticky="nsew")
-        tscroll.grid(row=0, column=1, sticky="ns")
-        self._introvideo_tree = tree
-
-        btn_row = self.ttk.Frame(list_lf)
-        btn_row.pack(anchor="w", padx=6, pady=(0, 8))
-        self.ttk.Button(
-            btn_row, text="↻ Refresh",
-            command=self._refresh_introvideo_list,
-        ).pack(side="left")
-        self.ttk.Button(
-            btn_row, text="Add video(s)",
-            command=self._introvideo_add,
-        ).pack(side="left", padx=6)
-        self.ttk.Button(
-            btn_row, text="Remove selected",
-            command=self._introvideo_remove,
-        ).pack(side="left")
-        self.ttk.Button(
-            btn_row, text="Restore selected",
-            command=self._introvideo_restore,
-        ).pack(side="left", padx=(6, 0))
-        self.ttk.Button(
-            btn_row, text="Use selected",
-            command=self._introvideo_use_selected,
-        ).pack(side="left", padx=(6, 0))
-        self.ttk.Button(
-            btn_row, text="Swap now",
-            command=self._introvideo_swap,
-        ).pack(side="left", padx=(6, 0))
-        self.ttk.Button(
-            btn_row, text="Convert unplayable",
-            command=self._introvideo_convert,
-        ).pack(side="left", padx=(6, 0))
-
-        # ── Auto-run on Windows login ─────────────────────────────────────
-        autorun_lf = self.ttk.LabelFrame(frame, text="Auto-run on Windows login")
-        autorun_lf.pack(fill="x", pady=(0, 8))
-        self._help_text(
-            autorun_lf,
-            text="Swap the intro video after each Windows login, once HyperSpin's intro has ended (0 = as soon as it has); the new one plays the next time HyperSpin starts. Changes take effect when you click Enable auto-run.",
-        ).pack(fill="x", padx=6, pady=(6, 6))
-        delay_row = self.ttk.Frame(autorun_lf)
-        delay_row.pack(anchor="w", padx=6, pady=(0, 6))
-        self.ttk.Label(delay_row, text="Minutes after the intro video ends:").pack(side="left")
-        from . import introvideo
-        self._introvideo_autorun_delay_var = self.tk.StringVar(
-            value=f"{introvideo.autorun_minutes():g}",
-        )
-        self.ttk.Spinbox(
-            delay_row, from_=0, to=60,
-            textvariable=self._introvideo_autorun_delay_var, width=6,
-        ).pack(side="left", padx=(6, 0))
-        status_row = self.ttk.Frame(autorun_lf)
-        status_row.pack(anchor="w", padx=6, pady=(0, 8))
-        self._introvideo_autorun_status_label = self.ttk.Label(
-            status_row, text="Status: checking…",
-        )
-        self._introvideo_autorun_status_label.pack(side="left")
-        self.ttk.Button(
-            status_row, text="Enable auto-run",
-            command=self._introvideo_install_autorun,
-        ).pack(side="left", padx=(12, 0))
-        self.ttk.Button(
-            status_row, text="Disable auto-run",
-            command=self._introvideo_uninstall_autorun,
-        ).pack(side="left", padx=(6, 0))
+            login,
+            text="The new one plays the next time HyperSpin starts. Turn this off to keep a video you picked yourself.",
+        ).pack(fill="x", padx=6)
 
         # ── Console start-up logos (emulators' boot ROM / BIOS intros) ────
         logos_lf = self.ttk.LabelFrame(frame, text="Console start-up logos")
@@ -17619,8 +17187,7 @@ class _SpinDoctorGUI:
             command=lambda: self._boot_intros_set(False, selected=False),
         ).pack(side="left", padx=(6, 0))
 
-        self._refresh_introvideo_list()
-        self._refresh_introvideo_autorun_status()
+        self._when_shown("Intro Video", self._refresh_introvideo)
         self._refresh_boot_intros_list()
         return frame
 
@@ -17702,24 +17269,26 @@ class _SpinDoctorGUI:
         elif problem:
             note.configure(text=f"HyperSpin can't play the intro it has now: {Path(cfg.intro_video_target).name} "
                                 f"is {problem}. It may stay on a black screen until a key is pressed. Turn on "
-                                "Apply changes and click Swap now to put in one it can play.")
+                                "Apply changes, pick no video, and click Play a random one next to put in one it "
+                                "can play.")
         if missing or problem:
-            note.pack(anchor="w", pady=(0, 10), before=self._introvideo_list_frame)
+            note.pack(fill="x", pady=(0, 6), before=self._introvideo_list_frame)
         else:
             note.pack_forget()
 
+    def _refresh_introvideo(self) -> None:
+        self._refresh_introvideo_list()
+        self._refresh_introvideo_autorun_status()
+
     def _refresh_introvideo_list(self) -> None:
-        tree = getattr(self, "_introvideo_tree", None)
-        if tree is None:
+        table = getattr(self, "_introvideo_table", None)
+        if table is None:
             return
         from .introvideo import list_videos, target_problem
-        from .scraper import _fmt_duration
 
         config = load_config()
         self._introvideo_shown_for = (config.intro_randomizer_dir, config.intro_video_target)
         request = self._introvideo_request = getattr(self, "_introvideo_request", 0) + 1
-        if not tree.get_children():
-            tree.insert("", "end", text="Reading the videos…", values=("", ""))
 
         def work():
             problem = target_problem(config) if config.intro_video_target else None
@@ -17733,76 +17302,114 @@ class _SpinDoctorGUI:
                 return
             videos, problem = result
             self._show_introvideo_setup_note(config, problem)
-            old = getattr(self, "_introvideo_videos", {})
-            picked = {(old[iid].filename, old[iid].enabled) for iid in tree.selection() if iid in old}
-            tree.delete(*tree.get_children())
-            self._introvideo_videos = {}
-            if isinstance(videos, Exception):
-                tree.insert("", "end", text=str(videos), values=("", ""))
-                return
-            if not videos:
-                tree.insert(
-                    "", "end", text=f"No videos found in {config.intro_randomizer_dir}",
-                    values=("", ""),
-                )
-                return
-            for v in videos:
-                status = "enabled" if v.enabled else "disabled"
-                length = _fmt_duration(v.seconds) if v.seconds is not None else "-"
-                plays = "yes" if v.problem is None else f"no: {v.problem}"
-                iid = tree.insert("", "end", text=v.filename, values=(status, length, plays))
-                self._introvideo_videos[iid] = v
-            again = [iid for iid, v in self._introvideo_videos.items() if (v.filename, v.enabled) in picked]
+            picked = {iid: self._introvideo_videos[iid].filename for iid in table.tree.selection()}
+            error = str(videos) if isinstance(videos, Exception) else ""
+            videos = [] if error else videos
+            table.set_empty(error or f"No videos found in {config.intro_randomizer_dir}. Click Add videos.")
+            self._introvideo_videos = {("on:" if v.enabled else "off:") + v.filename: v for v in videos}
+            rows, tags = [], {}
+            for iid, v in self._introvideo_videos.items():
+                state, tags[iid] = self._introvideo_state(v)
+                rows.append((iid, (v.filename, self._introvideo_length(v) or "-", state)))
+            table.fill(rows, tags=tags)
+            # One that was just disabled or enabled has another id now: it stays picked.
+            moved = {name for iid, name in picked.items() if iid not in self._introvideo_videos}
+            again = [iid for iid, v in self._introvideo_videos.items() if v.filename in moved]
             if again:
-                tree.selection_set(again)
-                tree.see(again[0])
+                table.tree.selection_add(*again)
+                table.tree.see(again[0])
+            self._show_introvideo_next(config, error)
+            self._show_introvideo_buttons()
 
         self._run_background(work, done, lambda exc: done((exc, None)))
 
+    @staticmethod
+    def _introvideo_length(video) -> str:
+        from .scraper import _fmt_duration
+
+        return _fmt_duration(video.seconds) if video.seconds is not None else ""
+
+    @staticmethod
+    def _introvideo_state(video) -> "tuple[str, str]":
+        """What the State column says of *video*, and its color."""
+        if video.plays_next:
+            return ("Plays next" + ("" if video.enabled else ", and is disabled after that"), "ok"
+                    ) if video.problem is None else (f"Plays next, but can't play: {video.problem}", "warn")
+        if not video.enabled:
+            return "Disabled", "dim"
+        if video.problem is not None:
+            return f"Can't play: {video.problem}", "warn"
+        return "In rotation", ""
+
+    def _show_introvideo_next(self, config, error: str) -> None:
+        videos = self._introvideo_videos.values()
+        now = next((v for v in videos if v.plays_next), None)
+        if now is not None:
+            length = self._introvideo_length(now)
+            text = now.filename + (f" ({length})" if length else "")
+        elif not (config.intro_video_target or "").strip():
+            text = "no video is set on Setup yet"
+        elif Path(config.intro_video_target).is_file():
+            text = "a video that isn't in this list"
+        else:
+            text = "no video yet"
+        self._introvideo_next_label.configure(text=f"Plays next: {text}")
+        enabled = [v for v in videos if v.enabled]
+        cant = sum(1 for v in enabled if v.problem is not None)
+        disabled = len(videos) - len(enabled)
+        self._introvideo_count_label.configure(text="" if error else ", ".join(
+            [f"{len(enabled) - cant} in rotation"] + ([f"{cant} can't play"] if cant else [])
+            + ([f"{disabled} disabled"] if disabled else [])))
+
+    def _introvideo_picked(self) -> list:
+        return [self._introvideo_videos[iid] for iid in self._introvideo_tree.selection()
+                if iid in self._introvideo_videos]
+
+    def _introvideo_unplayable(self) -> "list[str]":
+        """What Convert works on: the picked videos that need it, or all of them with none picked."""
+        return [v.filename for v in self._introvideo_picked() or self._introvideo_videos.values()
+                if v.enabled and v.problem is not None]
+
+    def _show_introvideo_buttons(self) -> None:
+        """Make the buttons say what they do with the videos picked now."""
+        picked = self._introvideo_picked()
+        self._introvideo_play_btn.configure(text="Play this next" if picked else "Play a random one next")
+        self._introvideo_toggle_btn.configure(
+            text="Enable" if picked and not any(v.enabled for v in picked) else "Disable")
+        self._introvideo_toggle_btn.state(["!disabled" if picked else "disabled"])
+        count = len(self._introvideo_unplayable())
+        self._introvideo_convert_btn.configure(
+            text=f"Convert {count} video{'' if count == 1 else 's'}" if count else "Convert videos")
+        self._introvideo_convert_btn.state(["!disabled" if count else "disabled"])
+
     def _refresh_introvideo_autorun_status(self, *, op_failed: bool = False) -> None:
-        # op_failed=True is passed after a failed Enable auto-run (e.g. access
-        # denied without admin). A failed install can't overwrite a leftover
-        # task from an earlier attempt, so task_exists() would still report it
-        # and the label would misleadingly read "enabled". When the enable
-        # failed we never show plain "enabled": a lingering task is reported as
-        # "Outdated" (re-run as admin), and no task as "disabled". Mirrors
-        # _refresh_autorefresh_status.
-        label = getattr(self, "_introvideo_autorun_status_label", None)
-        if label is None:
+        """Show whether Windows picks a new intro after each login.
+
+        *op_failed*: turning it on just failed. A task left from an earlier try
+        would still be there, so the row must not read "on" because of it.
+        """
+        row = getattr(self, "_introvideo_login", None)
+        if row is None:
             return
-        request_attr = "_introvideo_autorun_status_label_request"
-        request = getattr(self, request_attr, 0) + 1
-        setattr(self, request_attr, request)
+        request = self._introvideo_login_request = getattr(self, "_introvideo_login_request", 0) + 1
 
         def work():
-            from . import autostart
-            from .introvideo import autorun_status
+            from . import autostart, introvideo
+
+            minutes = introvideo.autorun_minutes()
             try:
-                status = autorun_status()
+                status = introvideo.autorun_status()
             except autostart.NotSupportedError:
-                return dict(text="Status: not available (Windows only)", style="TLabel")
+                return dict(problem="Windows only", minutes=minutes)
             except RuntimeError as exc:
-                return dict(text=f"Status: unknown ({exc})", style="Warn.TLabel")
-            if not status.registered:
-                return dict(text="Status: disabled", style="TLabel")
-            elif op_failed:
-                return dict(
-                    text="Outdated: run Enable auto-run as Administrator",
-                    style="Warn.TLabel",
-                )
-            elif status.stale:
-                return dict(
-                    text="Outdated: Enable auto-run to fix",
-                    style="Warn.TLabel",
-                )
-            else:
-                return dict(text="Status: enabled", style="TLabel")
+                return dict(problem=str(exc), minutes=minutes)
+            return dict(registered=status.registered, stale=status.stale, minutes=minutes, failed=op_failed)
 
-        def done(options):
-            if getattr(self, request_attr, None) == request:
-                label.configure(**options)
+        def done(found) -> None:
+            if request == self._introvideo_login_request:
+                row.show(**found)
 
-        self._run_background(work, done, lambda _exc: None)
+        self._run_background(work, done, lambda exc: done(dict(problem=str(exc))))
 
     def _introvideo_args(self, command: str, filenames: "list[str]") -> "list[str]":
         """*command* for *filenames*; one that starts with a dash would be read as an option."""
@@ -17831,91 +17438,50 @@ class _SpinDoctorGUI:
             on_complete=lambda _rc: self._refresh_introvideo_list(),
         )
 
-    def _introvideo_remove(self) -> None:
-        tree = getattr(self, "_introvideo_tree", None)
-        if tree is None:
+    def _introvideo_toggle(self) -> None:
+        """Disable the picked videos, or enable them when all are disabled. Of a
+        mixed selection the enabled ones are disabled; a second click enables all."""
+        picked = self._introvideo_picked()
+        if not picked:
+            self._flash_validation("Pick one or more videos in the list first.")
             return
-        videos = getattr(self, "_introvideo_videos", {})
-        filenames = [videos[iid].filename for iid in tree.selection()
-                     if iid in videos and videos[iid].enabled]
-        if not filenames:
-            self._flash_validation("Pick one or more enabled videos in the list first.")
-            return
-        # No confirmation dialog: the global Apply checkbox is the gate —
-        # unchecked runs a dry-run preview in the Output panel first, same
-        # as every other command this tab shells out to. Removing only
-        # moves the file into Disabled\ — it's never deleted, and
-        # 'Restore selected' reverses it.
+        enabled = [v.filename for v in picked if v.enabled]
+        # No question first: a disabled video moves to Disabled\ and is never deleted.
         self._run_cli(
-            "spindoctor", self._introvideo_args("remove", filenames),
+            "spindoctor",
+            self._introvideo_args("remove", enabled) if enabled
+            else self._introvideo_args("restore", [v.filename for v in picked]),
             on_complete=lambda _rc: self._refresh_introvideo_list(),
         )
 
-    def _introvideo_restore(self) -> None:
-        tree = getattr(self, "_introvideo_tree", None)
-        if tree is None:
+    def _introvideo_play_next(self) -> None:
+        """Put in the picked video, or a random one with none picked."""
+        picked = self._introvideo_picked()
+        if len(picked) > 1:
+            self._flash_validation("Pick one video, or none for a random one.")
             return
-        videos = getattr(self, "_introvideo_videos", {})
-        filenames = [videos[iid].filename for iid in tree.selection()
-                     if iid in videos and not videos[iid].enabled]
-        if not filenames:
-            self._flash_validation("Pick one or more disabled videos in the list first.")
-            return
-        self._run_cli(
-            "spindoctor", self._introvideo_args("restore", filenames),
-            on_complete=lambda _rc: self._refresh_introvideo_list(),
-        )
-
-    def _introvideo_use_selected(self) -> None:
-        """Copy the one selected video over the target file, instead of
-        the random pick "Swap now" makes."""
-        tree = getattr(self, "_introvideo_tree", None)
-        if tree is None:
-            return
-        videos = getattr(self, "_introvideo_videos", {})
-        picked = [videos[iid] for iid in tree.selection() if iid in videos]
-        if len(picked) != 1:
-            self._flash_validation("Pick one video in the list first.")
-            return
-        if not picked[0].enabled:
-            self._flash_validation("That video is disabled. Click Restore selected first.")
+        if picked and not picked[0].enabled:
+            self._flash_validation("That video is disabled. Click Enable first.")
             return
         self._run_cli(
-            "spindoctor", self._introvideo_args("swap", [picked[0].filename]),
-            on_complete=lambda _rc: self._refresh_introvideo_list(),
-        )
-
-    def _introvideo_swap(self) -> None:
-        """Manually trigger one swap right now — pick a random enabled
-        video and copy it over the target file. The quickest way to verify
-        the pool/target config actually works without waiting for a
-        reboot or the scheduled logon task to fire.
-        """
-        args = ["introvideo", "swap"]
-        if self._global_apply_var.get():
-            args.append("--apply")
-        self._run_cli(
-            "spindoctor", args,
+            "spindoctor", self._introvideo_args("swap", [v.filename for v in picked]),
             on_complete=lambda _rc: self._refresh_introvideo_list(),
         )
 
     def _introvideo_convert(self) -> None:
-        """Convert the enabled videos HyperSpin can't play (the list's
-        "Plays in HyperSpin" column) into MP4s it plays; with Apply off,
-        only print what would be done."""
-        args = ["introvideo", "convert"]
-        if self._global_apply_var.get():
-            args.append("--apply")
+        """Convert the picked videos HyperSpin can't play, or all of them with
+        none picked, into MP4s it plays; with Apply off, only print what would be done."""
+        names = self._introvideo_unplayable()
+        if not names:
+            self._flash_validation("HyperSpin can play all of these: there is nothing to convert.")
+            return
         self._run_cli(
-            "spindoctor", args,
+            "spindoctor", self._introvideo_args("convert", names if self._introvideo_picked() else []),
             on_complete=lambda _rc: self._refresh_introvideo_list(),
         )
 
-    def _parse_introvideo_delay_minutes(self) -> "Optional[float]":
-        return self._parse_autorun_delay(self._introvideo_autorun_delay_var)
-
     def _introvideo_install_autorun(self) -> None:
-        delay = self._parse_introvideo_delay_minutes()
+        delay = self._parse_autorun_delay(self._introvideo_login.minutes)
         if delay == -1:
             return
         args = ["introvideo", "install-autorun"]

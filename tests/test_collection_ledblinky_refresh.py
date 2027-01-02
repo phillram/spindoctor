@@ -22,7 +22,7 @@ from xml.etree.ElementTree import ParseError
 import pytest
 from click.testing import CliRunner
 
-from spindoctor import _wheels, favorites, gui
+from spindoctor import _wheels, autorefresh, favorites
 from spindoctor import ledblinky_profiles as lp
 from spindoctor import toolkit_helpers as th
 from spindoctor._runtime import TOOL_MODULES
@@ -221,8 +221,7 @@ def _auto_run_bat(tmp_path, monkeypatch):
     home = tmp_path / "home"
     monkeypatch.setattr(Path, "home", lambda: home)
     monkeypatch.setattr(sys, "frozen", False, raising=False)
-    app = object.__new__(gui._SpinDoctorGUI)
-    return app._write_refresh_bat().read_text(encoding="utf-8")
+    return autorefresh.write_bat().read_text(encoding="utf-8")
 
 
 def _helper(key):
@@ -234,7 +233,7 @@ def _helper(key):
 
 
 SCHEDULED = [
-    pytest.param(_auto_run_bat, ALL_THREE, id="gui-auto-run-task"),
+    pytest.param(_auto_run_bat, ALL_THREE, id="login-refresh"),
     pytest.param(_helper("refresh-all"), ALL_THREE, id="helper-refresh-all"),
     pytest.param(_helper("refresh-favorites"), ["Favorites"], id="helper-refresh-favorites"),
     pytest.param(_helper("refresh-recently-played"), ["Recently Played"],

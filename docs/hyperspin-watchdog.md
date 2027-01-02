@@ -47,8 +47,7 @@ video has ended so loading it doesn't make the video stutter, and quits when Hyp
 `--self-test` shows what it sees now: the memory in use and the limit,
 HyperSpin's log, and what it would do. It restarts nothing.
 
-In the GUI it's **Custom Wheels → Cabinet tools for HyperSpin → Start with
-HyperSpin** ([what it looks like](standalone-tools.md#wiring-into-hyperspin-tools-menu)).
+In the GUI it's **Cabinet Tools → Beside HyperSpin** ([what it looks like](standalone-tools.md#wiring-into-hyperspin-tools-menu)).
 
 How it decides when to check and when to restart:
 

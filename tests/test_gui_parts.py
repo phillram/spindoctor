@@ -83,6 +83,46 @@ def test_the_space_bar_checks_every_picked_row(app):
     assert table.checked() == [] and seen.call_count == 2
 
 
+@pytest.mark.parametrize("row, region, state, picked", [
+    ("a", "cell", 0, ()),               # a second click on the picked row
+    ("b", "cell", 0, ("a",)),           # another row: Tk picks it
+    ("", "nothing", 0, ()),             # below the rows
+    ("", "heading", 0, ("a",)),
+    ("a", "cell", 0x0001, ("a",)),      # Shift: part of a longer selection
+])
+def test_a_click_picks_nothing_again(app, monkeypatch, row, region, state, picked):
+    table = gui_parts.Table(app, app.root, [("name", "File", 120)], can_clear=True)
+    table.fill([("a", ["One.mp4"]), ("b", ["Two.mp4"])])
+    table.tree.selection_set("a")
+    monkeypatch.setattr(table.tree, "identify_row", lambda _y: row)
+    monkeypatch.setattr(table.tree, "identify_region", lambda _x, _y: region)
+    stopped = table._click_clears(Mock(x=1, y=1, state=state))
+    assert table.tree.selection() == picked and stopped == (None if picked else "break")
+    table._escape_clears(None)
+    assert table.tree.selection() == ()
+
+
+@pytest.mark.parametrize("found, state, button, can_turn_off", [
+    (dict(registered=False, minutes=2.0), "Login: off.", "Turn on", False),
+    (dict(registered=True, minutes=5.5), "Login: on,", "Save", True),
+    (dict(registered=True, stale=True, minutes=5.5), "Login: on,", "Update", True),
+])
+def test_a_login_task_says_what_its_buttons_do(app, found, state, button, can_turn_off):
+    row = gui_parts.LoginTask(app, app.root, on="Login: on,", off="Login: off.", elsewhere="Only in Windows.",
+                              after="minutes", save=Mock(), turn_off=Mock())
+    row.show(**found)
+    assert (row.state.cget("text"), row.save.cget("text")) == (state, button)
+    assert bool(row.turn_off.winfo_manager()) is can_turn_off
+    assert row.minutes.get() == f"{found['minutes']:g}"
+    assert bool(row._note.winfo_manager()) is bool(found.get("stale"))
+
+    row.minutes.set("30")                       # typed: reading it again doesn't take it away
+    row.show(**found)
+    assert row.minutes.get() == "30"
+    row.show(problem="Windows only")
+    assert row.state.cget("text") == "Only in Windows." and not row._controls.winfo_manager()
+
+
 def test_a_menu_button_asks_for_its_actions_each_time_it_opens(app):
     files = ["one"]
     picked = Mock()

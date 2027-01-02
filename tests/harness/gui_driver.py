@@ -158,6 +158,33 @@ class MenuEntry:
         return "{}#{}".format(self._button, self._index)
 
 
+class IntroButton:
+    """A button of Intro Video with the rows it is pressed with: what it says and
+    does follows them. *enabled* is None for no rows."""
+
+    def __init__(self, app, button, enabled: Optional[bool]):
+        self.master, self._app, self._button, self._enabled = button.master, app, button, enabled
+
+    def pick(self):
+        self._app._introvideo_tree.selection_set([
+            iid for iid, video in self._app._introvideo_videos.items() if video.enabled == self._enabled])
+
+    def __getattr__(self, name):
+        return getattr(self._button, name)
+
+    def __str__(self):
+        return "{}#{}".format(self._button, self._enabled)
+
+
+def _intro_buttons(app, widget) -> List[object]:
+    """*widget*, or one entry for each thing it can do."""
+    if widget is app._introvideo_play_btn:
+        return [IntroButton(app, widget, None), IntroButton(app, widget, True)]
+    if widget is app._introvideo_toggle_btn:
+        return [IntroButton(app, widget, True), IntroButton(app, widget, False)]
+    return [IntroButton(app, widget, None)] if widget is app._introvideo_convert_btn else [widget]
+
+
 def _menu_entries(widget) -> List[MenuEntry]:
     menu = getattr(widget, "_spindoctor_menu", None)
     if menu is None:
@@ -482,7 +509,7 @@ class GuiDriver:
                     seen.add(str(w))
                     # One that only fills in a box would change what later presses do.
                     if not _is_fold_header(w) and not getattr(w, "_spindoctor_fills_a_box", False):
-                        found.append((name, w))
+                        found.extend((name, b) for b in (_intro_buttons(self.app, w) if name == "Intro Video" else [w]))
                 found.extend((name, entry) for entry in _menu_entries(w))
         for w in _walk(self.root):
             if w.winfo_class() in BUTTON_CLASSES and str(w) not in seen and not isinstance(
@@ -502,12 +529,10 @@ class GuiDriver:
         if page == "Games" and press.label in ("Scan and add new games", "Apply fix"):
             self.select_system(self._pc_system())
         self._pick_rows(self.root)
-        if page == "Intro Video" and press.label in ("Remove selected", "Restore selected", "Use selected"):
-            # Pick the state the action operates on, not an arbitrary first row.
-            tree = self.app._introvideo_tree
-            enabled = press.label != "Restore selected"
-            tree.selection_set([iid for iid, video in self.app._introvideo_videos.items()
-                                if video.enabled == enabled])
+        if isinstance(widget, IntroButton):
+            widget.pick()
+            self.root.update()
+            press.label = _label(widget)
         before = set(map(str, self._toplevels()))
         self.current = press
         try:
@@ -614,14 +639,13 @@ class GuiDriver:
                 except Exception:
                     pass
         if not filled:
-            filled = self._fill_named_on_page(message, tick)
+            filled = self._fill_named_on_page(message)
         self.root.update()
         return filled
 
-    def _fill_named_on_page(self, message: str, tick: bool) -> List[str]:
+    def _fill_named_on_page(self, message: str) -> List[str]:
         """When the section held nothing to fill: the field the message names
-        elsewhere on the page ("type the games ... in Game names"), or, for
-        "at least one tool", the first wheel tool's check box."""
+        elsewhere on the page ("type the games ... in Game names")."""
         filled, undo, low = [], self._undo, message.lower()
         page = self.root.nametowidget(self.app._nb.select())
         for w in _walk(page):
@@ -643,13 +667,6 @@ class GuiDriver:
                 w.insert(0, value)
                 undo.append(lambda w=w: w.delete(0, "end"))
             filled.append("{}={}".format(hint, value))
-        tool_vars = getattr(self.app, "_tools_pick_vars", {})
-        if tick and "tool" in low and tool_vars and not any(v.get() for v in tool_vars.values()):
-            from spindoctor.toolkit_helpers import HELPERS
-            helper = next(h for h in HELPERS if not h.startup)
-            tool_vars[helper.key].set(True)
-            undo.append(lambda v=tool_vars[helper.key]: v.set(False))
-            filled.append("checked {}".format(helper.key))
         return filled
 
     def press_all(self, system: Optional[str] = None, progress=None) -> List[Press]:

@@ -44,12 +44,13 @@ GUI_GAPS = {
     "ledblinky colors list",
     "ledblinky profiles", "mainmenu down", "mainmenu edit", "mainmenu hide",
     "mainmenu reorder", "mainmenu set-order", "mainmenu show", "mainmenu up", "mame-inputs",
-    "pc-rename", "pc-set", "recent clear", "recent list", "self-doctor", "stats-report clear-wheel",
-    "theme-pack-create", "theme-scan", "toolkit hyperspin-4gb",
+    "pc-rename", "pc-set", "recent clear", "self-doctor", "stats-report clear-wheel",
+    "theme-pack-create", "theme-scan",
 }
 
 # Commands that have no button on purpose, and what to use instead. Console runs them all.
 NO_BUTTON = {
+    "fav sync": "a refresh of the Favorites wheel does it first",
     "backup info": "the restore window shows what is in a backup",
 
     "repath-system": "Fix paths on Migration does it for the whole library",
@@ -61,7 +62,7 @@ STANDALONE_GAPS = {"spindoctor-fav", "spindoctor-recent", "spindoctor-stats"}
 # Backend names gui.py may import: what a window needs, not work the CLI does.
 ALLOWED_IMPORTS = {
     # Parts that the pages are built from: widgets, no work.
-    "gui_parts:Fold", "gui_parts:Table", "gui_parts:menu_button",
+    "gui_parts:Fold", "gui_parts:Table", "gui_parts:menu_button", "gui_parts:LoginTask", "gui_parts:day_and_time",
     ":__app_name__", ":__version__", ":update_check",
     "_errors:humanize_oserror", "_utils:format_bytes", "_utils:numbered_path_key",
     "_runtime:TOOL_MODULES", "_runtime:WORKER_FLAG", "_runtime:dispatch_worker", "_runtime:ensure_worker_stdio",
@@ -81,7 +82,7 @@ ALLOWED_IMPORTS = {
     # Reading a check's closing lines back from its output, a free name for a saved log, and the folder to open.
     "_findings:read_back", "_utils:unique_path", "audit:system_rom_folders",
     # The parts pages are built from, and the free space shown beside the backup folder.
-    "gui_parts:Fold", "gui_parts:Table", "_utils:free_bytes",
+    "_utils:free_bytes",
     # Constants and argument formatting for command lines the GUI builds.
     "gamecapture:split_keys", "lightgun:demulshooter_default_targets", "scraper:extract_steam_app_id",
     "scraper:_fmt_duration", "scraper:MetadataError", "introvideo:IntroVideoError", "toolkit_helpers:HELPERS",
@@ -94,11 +95,11 @@ IMPORT_GAPS = {
     ":_testrun", ":autostart", ":curate", ":gametest", ":genmedia", ":idle_tour", ":introvideo",
     ":ledblinky", ":mainmenu", ":themes", ":titleart", ":wheel_start", "boot_intros:survey",
     "config:get_game_override", "config:get_system_overrides", "config:get_systems", "database:find_database",
-    "database:load_database", "idle_tour:settings_location", "introvideo:autorun_status", "introvideo:list_videos",
+    "database:load_database", "idle_tour:settings_location", "introvideo:list_videos",
     "introvideo:target_problem",
     "rocketlauncher:list_exe_candidates", "romutils:similarity", "scraper:SteamClient",
-    # Wheel refresh at login: the GUI writes its .bat in-process, like :autostart; needs an auto-refresh command.
-    "startup_wait:bat_minutes", "startup_wait:task_lines",
+    # Repairs the files of the refresh at login when the GUI starts after an upgrade, like introvideo.
+    ":autorefresh",
     # Cabinet tools box (#799): helper lists and status read in-process; needs an install-tools --json status.
     "toolkit_helpers:STARTUP_HELPERS", "toolkit_helpers:WHEEL_HELPERS", "toolkit_status:NOT_INSTALLED",
     "toolkit_status:statuses",

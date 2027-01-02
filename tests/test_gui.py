@@ -38,7 +38,7 @@ def _no_spindoctor_on_path(monkeypatch):
 
 _PAGE_ORDER = (
     "Setup", "Diagnostics", "Systems", "Games", "Metadata & Media", "Maintenance",
-    "Custom Wheels", "Intro Video", "LEDBlinky", "Lightgun", "Test games", "Generate Media",
+    "Custom Wheels", "Cabinet Tools", "Intro Video", "LEDBlinky", "Lightgun", "Test games", "Generate Media",
     "Backup & Restore", "Migration", "History", "Console",
 )
 
@@ -2306,7 +2306,7 @@ def test_gui_constructs_against_real_tk(monkeypatch):
         # Sanity: every tab builder ran without exception, including the
         # Maintenance tab (foreground TclError) and the Systems tab
         # (_output AttributeError). 16 = the documented tab count.
-        assert len(app._tab_base_names) == 16
+        assert len(app._tab_base_names) == 17
         # Pin the workflow-oriented order so a drive-by reorder doesn't
         # regress UX without anyone noticing. See `_build_layout` for
         # the rationale behind the sequencing.
@@ -2387,7 +2387,7 @@ def test_pages_build_lazily_on_first_selection(monkeypatch):
 
     app = gui._SpinDoctorGUI(tk, ttk, filedialog, messagebox, scrolledtext)
     try:
-        assert len(app._tab_base_names) == 16
+        assert len(app._tab_base_names) == 17
         opening = app._tab_base_names[int(app._nb.index("current"))]
         # History fills its own space so it stays eager; everything else
         # except the opening page is deferred.
@@ -2649,7 +2649,7 @@ def test_gui_survives_missing_keysym_in_bind_all(monkeypatch):
             app.root.update_idletasks()
             # Every tab built despite the missing keysyms. The exact tab
             # order is pinned once, in the construction smoke above.
-            assert len(app._tab_base_names) == 16
+            assert len(app._tab_base_names) == 17
         finally:
             app.root.destroy()
     finally:
@@ -2865,7 +2865,7 @@ def test_custom_wheels_has_no_manual_setup_panel(monkeypatch):
                 yield from descendants(child)
 
         frames = [w for w in descendants(app._nb) if w.winfo_class() == "TLabelframe"]
-        assert any("Auto-refresh on cabinet startup" in str(w.cget("text")) for w in frames)
+        assert {"Favorites", "Tools on a wheel", "Beside HyperSpin"} <= {str(w.cget("text")) for w in frames}
         assert not any("Manual setup" in str(w.cget("text")) for w in frames)
     finally:
         app.root.destroy()
@@ -3135,6 +3135,9 @@ def test_history_says_why_a_chain_of_commands_ended(monkeypatch, stopped, says):
     """It was only said in Output, and the same way for a step you stopped."""
     app = _running_gui(monkeypatch)
     app._global_apply_var = _Value(True)
+    app._wheels_table = SimpleNamespace(checked=lambda: ["recent", "played"])
+    app._wheel_names = {"recent": "Recently Played", "played": "Most Played"}
+    app._refresh_autorefresh_status = Mock()
     app._register_wheels_in_main_menu()
     app._stop_requested = stopped
     _end_step(app, rc=3)
@@ -3211,7 +3214,9 @@ def test_one_failing_wheel_does_not_stop_the_others(monkeypatch, bad, ending):
     app._proc = None
     app._append_output, app._set_status = Mock(), Mock()
     app._global_verbose_var, app._global_apply_var = _Value(False), _Value(True)
-    app._wheel_fav_var, app._wheel_recent_var, app._wheel_stats_var = _Value(True), _Value(True), _Value(True)
+    app._wheels_table = SimpleNamespace(checked=lambda: ["favorites", "recent", "played"])
+    app._wheel_names = {"favorites": "Favorites", "recent": "Recently Played", "played": "Most Played"}
+    app._refresh_autorefresh_status, app._refresh_favorites = Mock(), Mock()
     monkeypatch.setattr(app, "_confirm_wheel_binary_versions", lambda _binaries: True)
     ran = []
 
@@ -3223,6 +3228,8 @@ def test_one_failing_wheel_does_not_stop_the_others(monkeypatch, bad, ending):
     assert ran == [("spindoctor-fav", (1, 3)), ("spindoctor-recent", (2, 3)), ("spindoctor-stats", (3, 3))]
     assert app._set_status.call_args.args[0].startswith(ending)
     assert app._chain_progress is None
+    app._refresh_autorefresh_status.assert_called_once_with()       # the page shows the new numbers
+    app._refresh_favorites.assert_called_once_with()
 
 
 def test_register_path_drop_target_no_op_without_tkdnd(monkeypatch):
@@ -3691,70 +3698,29 @@ def test_flash_validation_rings_bell_and_sets_status(monkeypatch):
 # ─── auto-run keeps the wait it was set to ───────────────────────────────────
 
 
-def test_enable_auto_run_keeps_the_wait_set_before(monkeypatch, tmp_path):
-    from spindoctor import introvideo
+def test_turning_it_on_keeps_the_wait_set_before(monkeypatch, tmp_path):
+    from spindoctor import autorefresh, introvideo
 
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    monkeypatch.setattr(
-        autostart_mod, "create_logon_task",
-        lambda command, **_k: autostart_mod.TaskCreateResult("task", command, "SUCCESS"))
     introvideo._write_swap_bat(2.5)
-    object.__new__(gui._SpinDoctorGUI)._write_refresh_bat(7)
-
+    autorefresh.write_bat(7)
     app, _tk = _build_gui_for_test(monkeypatch)
     try:
+        monkeypatch.setattr(app, "_cli_json", lambda _args: {
+            "wheels": [], "problem": "", "login_refresh": autorefresh.status()._asdict()})
         monkeypatch.setattr(app, "_run_cli", Mock())
+        app._refresh_autorefresh_status()
+        app._refresh_introvideo_autorun_status()
         app._introvideo_install_autorun()
         assert app._run_cli.call_args.args[1] == ["introvideo", "install-autorun", "--delay-minutes", "2.5"]
-        if sys.platform == "win32":
-            assert app._tools_delay_var.get() == "7"
-        else:
-            app._tools_delay_var = _Value("")   # its page part is Windows only
         app._global_apply_var.set(True)
         app._schedule_autorefresh()
-        assert "set SPINDOCTOR_WAIT=7" in app._refresh_bat_path().read_text(encoding="utf-8")
+        assert app._run_cli.call_args.args[1] == ["autorefresh", "schedule", "--delay-minutes", "7", "--apply"]
     finally:
         app.root.destroy()
 
 
-def test_auto_refresh_buttons_change_nothing_with_apply_changes_off(monkeypatch, tmp_path):
-    monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    monkeypatch.setattr(autostart_mod, "task_exists", lambda *_a: True)
-    create, delete = Mock(), Mock(return_value="gone")
-    monkeypatch.setattr(autostart_mod, "create_logon_task", create)
-    monkeypatch.setattr(autostart_mod, "delete_logon_task", delete)
-    app = object.__new__(gui._SpinDoctorGUI)
-    app._global_apply_var, app._tools_delay_var = _Value(False), _Value("3")
-    app._run_history, app._status_var = [], _Value()
-    app._append_output = app._flash_status = app._refresh_logs_tab = app._refresh_autorefresh_status = Mock()
-
-    app._schedule_autorefresh()
-    app._remove_autorefresh()
-    create.assert_not_called()
-    delete.assert_not_called()
-    assert list(tmp_path.iterdir()) == []
-    assert [(r.dry_run, r.command_slug) for r in app._run_history] == [
-        (True, "autorefresh_schedule"), (True, "autorefresh_remove")]
-    assert "3 minute(s)" in "".join(app._run_history[0].output)
-
-    app._global_apply_var.set(True)
-    app._remove_autorefresh()
-    delete.assert_called_once()
-
-
 # ─── auto-run status must not read "enabled" after a failed enable ───────────
-
-
-class _StubStatusLabel:
-    """Captures the last configure(text=…, style=…) call."""
-
-    def __init__(self):
-        self.text = None
-        self.style = None
-
-    def configure(self, **kw):
-        self.text = kw.get("text", self.text)
-        self.style = kw.get("style", self.style)
 
 
 def _run_now(work, on_done, on_error):
@@ -3766,67 +3732,33 @@ def _run_now(work, on_done, on_error):
         on_done(result)
 
 
-def test_autorefresh_status_never_reads_enabled_on_failed_enable(monkeypatch):
-    """A failed Enable can't overwrite a task left from an earlier attempt, so
-    task_exists() still reports it. With op_failed the label must read
-    'Outdated' (Warn), never plain 'enabled' — the bug the user reported."""
-    # Task exists (leftover from a prior attempt), but the enable just failed.
-    monkeypatch.setattr(autostart_mod, "task_exists", lambda name=None: True)
+@pytest.mark.parametrize("left_over", [True, False])
+@pytest.mark.parametrize("kind", ["autorefresh", "introvideo"])
+def test_login_row_never_reads_on_after_a_failed_try(monkeypatch, kind, left_over):
+    """A failed try can't replace a task left from an earlier one, so Windows
+    still has it: the row read "enabled" all the same."""
+    from spindoctor import introvideo
 
-    class _Fake:
-        _autorefresh_status_label = _StubStatusLabel()
-        _run_background = staticmethod(_run_now)
+    monkeypatch.setattr(introvideo, "autorun_status", lambda: introvideo.AutorunStatus(left_over, False))
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        monkeypatch.setattr(app, "_cli_json", lambda _args: {"wheels": [], "problem": "", "login_refresh": {
+            "registered": left_over, "stale": False, "minutes": 2.0}})
+        app._global_apply_var.set(True)
+        monkeypatch.setattr(app, "_run_cli", lambda _binary, _args, on_complete: on_complete(1))
+        row, press = ((app._wheels_login, app._schedule_autorefresh) if kind == "autorefresh"
+                      else (app._introvideo_login, app._introvideo_install_autorun))
+        press()
+        assert row.state.cget("text") == "Couldn't be turned on."
+        assert row.save.cget("text") == "Turn on" and "administrator" in row._note.cget("text")
+        assert bool(row.turn_off.winfo_manager()) is left_over
 
-    fake = _Fake()
-    gui._SpinDoctorGUI._refresh_autorefresh_status(fake, op_failed=True)
-    assert "Outdated" in fake._autorefresh_status_label.text
-    assert fake._autorefresh_status_label.style == "Warn.TLabel"
-    assert "enabled" not in fake._autorefresh_status_label.text.lower()
-
-
-def test_autorefresh_status_disabled_when_no_task_after_failure(monkeypatch):
-    """A failed enable that left no task behind → plain 'disabled'."""
-    monkeypatch.setattr(autostart_mod, "task_exists", lambda name=None: False)
-
-    class _Fake:
-        _autorefresh_status_label = _StubStatusLabel()
-        _run_background = staticmethod(_run_now)
-
-    fake = _Fake()
-    gui._SpinDoctorGUI._refresh_autorefresh_status(fake, op_failed=True)
-    assert fake._autorefresh_status_label.text == "Status: disabled"
-
-
-def test_introvideo_autorun_status_never_reads_enabled_on_failed_enable(monkeypatch):
-    """Same guard on the Intro Video tab's auto-run label."""
-    from spindoctor import introvideo as _iv
-
-    monkeypatch.setattr(
-        _iv, "autorun_status",
-        lambda: _iv.AutorunStatus(registered=True, stale=False),
-    )
-
-    class _Fake:
-        _introvideo_autorun_status_label = _StubStatusLabel()
-        _run_background = staticmethod(_run_now)
-
-    fake = _Fake()
-    gui._SpinDoctorGUI._refresh_introvideo_autorun_status(fake, op_failed=True)
-    label = fake._introvideo_autorun_status_label
-    assert "Outdated" in label.text
-    assert label.style == "Warn.TLabel"
-    assert "enabled" not in label.text.lower()
-
-
-def test_a_refused_auto_run_preview_does_not_call_the_task_outdated():
-    app = object.__new__(gui._SpinDoctorGUI)
-    app._introvideo_autorun_delay_var = _Value("2")
-    app._refresh_introvideo_autorun_status = Mock()
-    app._run_cli = lambda _binary, _args, on_complete: on_complete(1)
-    for apply in (False, True):
-        app._global_apply_var = _Value(apply)
-        app._introvideo_install_autorun()
-        assert app._refresh_introvideo_autorun_status.call_args.kwargs == {"op_failed": apply}
+        # A preview that was refused changed nothing.
+        app._global_apply_var.set(False)
+        press()
+        assert row.state.cget("text") != "Couldn't be turned on." and not row._note.winfo_manager()
+    finally:
+        app.root.destroy()
 
 
 def test_intro_video_page_follows_the_folders_set_on_setup():
@@ -3852,22 +3784,18 @@ def test_intro_video_page_follows_the_folders_set_on_setup():
 def test_autorun_status_reports_scheduler_launch_failure(monkeypatch, kind):
     from spindoctor import introvideo
 
-    def fail(*args, **kwargs):
-        raise RuntimeError("Could not run schtasks.exe: blocked")
-
-    monkeypatch.setattr(autostart_mod, "task_exists", fail)
-    monkeypatch.setattr(introvideo, "autorun_status", fail)
-    app = object.__new__(gui._SpinDoctorGUI)
-    label = _StubStatusLabel()
-    app._run_background = _run_now
-    if kind == "autorefresh":
-        app._autorefresh_status_label = label
+    blocked = "Could not run schtasks.exe: blocked"
+    monkeypatch.setattr(introvideo, "autorun_status", Mock(side_effect=RuntimeError(blocked)))
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        monkeypatch.setattr(app, "_cli_json", lambda _args: {
+            "wheels": [], "login_refresh": None, "problem": blocked})
+        row = app._wheels_login if kind == "autorefresh" else app._introvideo_login
         app._refresh_autorefresh_status()
-    else:
-        app._introvideo_autorun_status_label = label
         app._refresh_introvideo_autorun_status()
-    assert label.text == "Status: unknown (Could not run schtasks.exe: blocked)"
-    assert label.style == "Warn.TLabel"
+        assert "Couldn't check" in row.state.cget("text") and row._note.cget("text") == blocked
+    finally:
+        app.root.destroy()
 
 
 # ─── PR E: pc-rename arity fix + friendly schtasks errors ────────────────────
@@ -5316,6 +5244,7 @@ def test_fav_add_and_remove_preview_like_other_cabinet_writers():
 def test_three_token_read_only_commands_match():
     assert gui._is_read_only_invocation(("backup", "sidecar", "list"))
     assert gui._is_read_only_invocation(("ledblinky", "colors", "list"))
+    assert gui._is_read_only_invocation(("autorefresh", "status"))
     # …but their write siblings must NOT match.
     assert not gui._is_read_only_invocation(
         ("backup", "sidecar", "restore", "<PATH>")
@@ -5323,6 +5252,9 @@ def test_three_token_read_only_commands_match():
     assert not gui._is_read_only_invocation(
         ("ledblinky", "colors", "randomize")
     )
+    assert not gui._is_read_only_invocation(("autorefresh", "schedule"))
+    # toolkit's other actions have no preview; this one has.
+    assert not gui._is_read_only_invocation(("toolkit", "hyperspin-4gb"))
 
 
 # ─── _apply_steam_selection ──────────────────────────────────────────────────
@@ -6019,7 +5951,6 @@ def test_rename_asks_when_the_game_may_not_start_after_it(monkeypatch, tmp_path,
 @pytest.mark.parametrize("press, command", [
     (lambda app: app._gwm_remove(), ["game", "remove", "--system", "-sys", "--apply", "--verbose", "--", "-game"]),
     (lambda app: app._fav_add(), ["fav", "add", "--wheel", "own", "--apply", "--", "-sys", "-game"]),
-    (lambda app: app._fav_remove(), ["fav", "remove", "--wheel", "both", "--apply", "--", "-sys", "-game"]),
     (lambda app: app._run_fixexe(), ["pc-fix-exe", "--apply", "--", "-sys", "-game"]),
     (lambda app: app._run_mainmenu_action("add"), ["mainmenu", "add", "--apply", "--", "-sys"]),
     (lambda app: app._run_organize_undo(), ["organize", "--undo", "--", "-sys"]),
@@ -6031,6 +5962,7 @@ def test_a_name_that_starts_with_a_dash_is_no_option(monkeypatch, press, command
     for name in ("fav_rom", "fixexe_game"):
         setattr(app, f"_{name}_var", _Value("-game"))
     app._fixexe_path_var, app._fixexe_game_combo = _Value(), {"values": ["-game"]}
+    app._fav_wheel_var = _Value("Game's own wheel")
     app._gwm_tree = SimpleNamespace(selection=lambda: ("1",))
     app._gwm_data, app._gwm_loaded_system = [{"name": "-game", "description": ""}], "-sys"
     app._global_apply_var, app.messagebox.askyesno = _Value(True), lambda *_a, **_k: True
@@ -6764,8 +6696,8 @@ def _test_page_app(monkeypatch, tmp_path, **cfg_values):
 
 
 def test_test_games_sidebar_group_and_writing_summary():
-    # The construction smoke already pins the actual 16-page order.
-    assert ("Wheels & cabinet", ("Custom Wheels", "Intro Video", "LEDBlinky", "Lightgun",
+    # The construction smoke already pins the actual 17-page order.
+    assert ("Wheels & cabinet", ("Custom Wheels", "Cabinet Tools", "Intro Video", "LEDBlinky", "Lightgun",
                                  "Test games", "Generate Media")) in gui._SIDEBAR_GROUPS
     assert "Nothing on this page changes files" not in gui._PAGE_SUMMARIES["Test games"]
 
@@ -8184,8 +8116,8 @@ def test_sidebar_scrolls_to_keyboard_focus_at_different_scales(monkeypatch, scal
 
 
 @pytest.mark.parametrize("page,button_text", [
-    ("Intro Video", "↻ Refresh"),
-    ("Custom Wheels", "Sync favorites from HyperSpin"),
+    ("Intro Video", "↻"),
+    ("Custom Wheels", "Refresh checked"),
 ])
 def test_first_button_focus_on_a_page_does_not_jump_to_the_bottom(monkeypatch, page, button_text):
     app, _tk = _build_gui_for_test(monkeypatch)
@@ -8273,8 +8205,7 @@ def test_fav_add_sends_the_picked_wheel(monkeypatch, label, wheel):
         monkeypatch.setattr(app, "_run_cli", run)
         app._global_apply_var.set(False)
         app._fav_add()
-        run.assert_called_once_with(
-            "spindoctor", ["fav", "add", "Doom", "Doom II", "--wheel", wheel])
+        assert run.call_args.args == ("spindoctor", ["fav", "add", "Doom", "Doom II", "--wheel", wheel])
     finally:
         app.root.destroy()
 
@@ -8302,7 +8233,7 @@ def test_system_pickers_leave_out_what_has_no_games(monkeypatch):
     app._push_current_system = Mock()
     app._system_scan = (("Favorites", "Main Menu", "NES", "Toolkit"), frozenset({"nes", "favorites", "toolkit"}))
     combos = {}
-    for name in ("current", "mainmenu", "fav", "ovr", "organize", "tools_wheel"):
+    for name in ("current", "mainmenu", "ovr", "organize", "tools_wheel"):
         combos[name] = {}
         combo = Mock(spec=["bind", "__setitem__"])
         combo.__setitem__ = lambda _self, _key, values, into=combos[name]: into.update(values=values)
@@ -8312,7 +8243,6 @@ def test_system_pickers_leave_out_what_has_no_games(monkeypatch):
     app._apply_system_filter()
     offered = {name: list(found["values"]) for name, found in combos.items()}
     assert "Main Menu" in offered["current"]            # its themes and media are edited there
-    assert offered["fav"] == ["NES"]
     for name in ("mainmenu", "ovr", "organize", "tools_wheel"):
         assert offered[name] == ["Favorites", "NES", "Toolkit"]
     assert app._tools_wheel_var.get() == "Toolkit"
@@ -8341,48 +8271,6 @@ def test_an_empty_main_menu_table_says_why(monkeypatch, config_home, tmp_path, h
     app._mm_repopulate_tree = Mock()
     app._mm_refresh()
     assert says in app._flash_status.call_args.args[0]
-
-
-@pytest.mark.parametrize("apply_on", [False, True])
-def test_fav_buttons_follow_apply_changes(monkeypatch, apply_on):
-    """Manage favorites Add/Remove only save with Apply changes on."""
-    app, _tk = _build_gui_for_test(monkeypatch)
-    try:
-        app._fav_system_var.set("Doom")
-        app._fav_rom_var.set("Doom II")
-        app._global_apply_var.set(apply_on)
-        monkeypatch.setattr(app.messagebox, "askyesno", lambda *a, **k: True)
-        run = Mock()
-        monkeypatch.setattr(app, "_run_cli", run)
-        app._fav_add()
-        app._fav_remove()
-        flags = [("--apply" in call.args[1]) for call in run.call_args_list]
-        assert flags == [apply_on, apply_on]
-    finally:
-        app.root.destroy()
-
-
-def test_fav_remove_takes_the_game_off_both_lists(monkeypatch):
-    app, _tk = _build_gui_for_test(monkeypatch)
-    try:
-        app._fav_wheel_var.set("Favorites wheel")
-        app._fav_system_var.set("Doom")
-        app._fav_rom_var.set("Doom II")
-        asks = []
-        monkeypatch.setattr(app.messagebox, "askyesno",
-                            lambda title, msg: asks.append(msg) or True)
-        run = Mock()
-        monkeypatch.setattr(app, "_run_cli", run)
-        app._global_apply_var.set(False)
-        app._fav_remove()
-        assert asks == []      # a preview removes nothing
-        run.assert_called_once_with(
-            "spindoctor", ["fav", "remove", "Doom", "Doom II", "--wheel", "both"])
-        app._global_apply_var.set(True)
-        app._fav_remove()
-        assert "Doom wheel's favorites" in asks[0] and "--apply" not in asks[0]
-    finally:
-        app.root.destroy()
 
 
 @pytest.mark.parametrize("background", [gui._DARK_BG, gui._DARK_BG_RAISE, gui._DARK_BG_INPUT])

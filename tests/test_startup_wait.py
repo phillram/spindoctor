@@ -19,7 +19,7 @@ import pytest
 from click.testing import CliRunner
 
 import spindoctor.config as config_mod
-from spindoctor import gui, hyperspin_watchdog, idle_tour, introvideo
+from spindoctor import autorefresh, hyperspin_watchdog, idle_tour, introvideo
 from spindoctor import startup_wait as sw
 from spindoctor import toolkit_helpers as th
 from spindoctor.cli import cli
@@ -121,9 +121,8 @@ def test_the_wait_is_refused_for_wheel_helpers_and_bad_numbers(monkeypatch, tmp_
 
 def test_the_logon_bats_wait_before_spindoctor_loads(monkeypatch, tmp_path):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    app = object.__new__(gui._SpinDoctorGUI)
     for bat, first in ((introvideo._write_swap_bat(3), "introvideo swap"),
-                       (app._write_refresh_bat(3), "spindoctor-fav")):
+                       (autorefresh.write_bat(3), "spindoctor-fav")):
         text = bat.read_bytes().decode("utf-8")
         assert "\r\r\n" not in text and "\r\nset SPINDOCTOR_WAIT=3\r\n" in text
         assert text.index("powershell") < text.index(first)

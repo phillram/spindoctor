@@ -32,6 +32,13 @@ def mark_synthetic(config, name):
     (config.databases_dir / name / ".spindoctor-synthetic").touch()
 
 
+def was_built(config, name):
+    """Whether SpinDoctor has built the wheel *name* before. Clearing it leaves
+    the marker; a wheel from before there was one still has its database."""
+    folder = config.databases_dir / name
+    return (folder / ".spindoctor-synthetic").exists() or (folder / f"{name}.xml").exists()
+
+
 def synthetic_names(config):
     names = set(DEFAULT_SYNTHETIC_NAMES)
     if config.hyperspin_dir:

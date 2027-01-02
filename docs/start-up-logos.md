@@ -48,7 +48,7 @@ spindoctor boot-intros off melonds-ds --game-files --apply
   turn theirs on yet are named below the list, with the reason. The Apply switch decides between a preview and writing, as
   everywhere else.
 
-![Console start-up logos: three emulators, two with the logo on and one with it off](screenshots/08-intro-video-start-up-logos.png)
+![Console start-up logos: three emulators, two with the logo on and one with it off](screenshots/09-intro-video-start-up-logos.png)
 
 Emulators are found from the `Emu_Path` of every section in RocketLauncher's
 `Global Emulators.ini` and the wheels' own `Emulators.ini`, as `doctor` reads them.

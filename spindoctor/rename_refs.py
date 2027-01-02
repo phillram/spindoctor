@@ -153,6 +153,10 @@ def _rename_store(text: str, old: str, new: str, system: str) -> str:
         entry["rom_name"] = new
         if entry.get("display_name") == old:
             entry["display_name"] = new
+    origins = data.get("marked_in")
+    for origin in origins if isinstance(origins, list) else ():
+        if isinstance(origin, dict) and _same(str(origin.get("system")), system) and origin.get("rom_name") == old:
+            origin["rom_name"] = new
     return json.dumps(data, indent=2)
 
 

@@ -62,13 +62,13 @@ Section `[IdleTour]` in the helper's settings INI, read at tour startup:
 | `QuietMs` | `1500` | Quiet-log wait after idle-spin landing |
 | `EndMarginMs` | `1500` | Change just before the video's end |
 
-Edit supported counts/limits/skip settings through **Custom Wheels → Idle Tour
+Edit supported counts/limits/skip settings through **Cabinet Tools → Idle Tour
 settings** or `toolkit idle-tour-settings --help` (which also sets
 `ReturnSpinMs`). **Save settings** and the command write at once; there is no
 preview.
 Other keys are edited in the INI. Restart the tour/HyperSpin to reload.
 
-![Idle Tour settings, at their defaults](screenshots/07-custom-wheels-idle-tour.png)
+![Idle Tour settings, at their defaults](screenshots/08-cabinet-tools-idle-tour.png)
 
 ## Timing and safety
 

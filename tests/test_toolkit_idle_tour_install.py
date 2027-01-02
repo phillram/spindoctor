@@ -622,41 +622,8 @@ def test_settings_command_reports_a_file_it_cant_change(cabinet, tmp_path):
 
 # ── GUI ──────────────────────────────────────────────────────────────────────
 
-def test_gui_passes_apply_for_the_idle_tour_when_apply_is_checked(monkeypatch):
-    from tests.test_gui import _build_gui_for_test
-
-    app, _tk = _build_gui_for_test(monkeypatch)
-    try:
-        ran = []
-        monkeypatch.setattr(app, "_run_cli", lambda _bin, args, **_k: ran.append(list(args)))
-        app._tools_pick_vars["idle-tour"].set(True)
-        app._run_install_startup_tools()
-        app._global_apply_var.set(True)
-        app._run_install_startup_tools()
-        app._tools_pick_vars["idle-tour"].set(False)
-        app._tools_pick_vars["refresh-all"].set(True)
-        app._run_install_tools()                 # the Tools menu follows Apply changes too
-        assert ran == [
-            ["install-tools", "--tool", "idle-tour"],
-            ["install-tools", "--tool", "idle-tour", "--apply"],
-            ["install-tools", "--tool", "refresh-all", "--apply"],
-        ]
-        # "Install into wheel" leaves the Idle Tour out instead of failing.
-        prompts = []
-        monkeypatch.setattr(app, "_flash_validation", prompts.append)
-        app._tools_wheel_var.set("Toolkit")
-        app._tools_pick_vars["idle-tour"].set(True)
-        app._run_install_tools_into_wheel()
-        assert ran[-1] == ["install-tools", "--tool", "refresh-all", "--add-to-system", "Toolkit", "--apply"]
-        app._tools_pick_vars["refresh-all"].set(False)
-        app._run_install_tools_into_wheel()
-        assert len(ran) == 4 and "start with HyperSpin, not from a wheel" in prompts[-1]
-    finally:
-        app.root.destroy()
-
-
 def test_gui_settings_form_loads_and_saves_the_idle_tour_settings(cabinet, monkeypatch):
-    from tests.test_gui import _build_gui_for_test
+    from tests.test_gui import _build_gui_for_test, _run_now
 
     assert _run("install-tools", "--tool", "idle-tour", "--apply").exit_code == 0
     path = cabinet["menu"] / SETTINGS_FILE
@@ -669,7 +636,9 @@ def test_gui_settings_form_loads_and_saves_the_idle_tour_settings(cabinet, monke
         encoding="utf-8")
     app, _tk = _build_gui_for_test(monkeypatch)
     try:
-        # Loaded at start: the file's values, the main menu as the skip list
+        app._run_background = _run_now
+        app._load_idle_tour_settings()
+        # When the page is shown: the file's values, the main menu as the skip list
         # (skipped names that aren't on it at the end), the file's place.
         assert app._idle_tour_vars["games_per_console"].get() == "10"
         assert app._idle_tour_vars["tour_max_minutes"].get() == "0"      # no tour limit by default
@@ -708,7 +677,7 @@ def test_gui_settings_form_loads_and_saves_the_idle_tour_settings(cabinet, monke
                         "--tour-max-minutes", "45", "--no-video-seconds", "0",
                         "--return-spin-min", "2", "--return-spin-max", "0", "--stall-minutes", "6",
                         "--play-repeat-videos", "--repeat-seconds", "3", "--skip", "Atari 2600"]]
-        # What it runs writes what the form shows; Load reads it back.
+        # What it runs writes what the form shows, and it is read back.
         assert _run(*ran[0]).exit_code == 0
         app._load_idle_tour_settings()
         assert not app._idle_tour_enabled_var.get()
@@ -753,7 +722,7 @@ def test_gui_settings_form_loads_and_saves_the_idle_tour_settings(cabinet, monke
         # Not installed: the form says so and Save runs nothing.
         path.unlink()
         app._load_idle_tour_settings()
-        assert "Not installed yet" in app._idle_tour_file_label.cget("text")
+        assert "isn't installed yet" in app._idle_tour_file_label.cget("text")
         assert app._idle_tour_vars["games_per_console"].get() == "5"      # the defaults
         app._save_idle_tour_settings()
         assert len(ran) == 1 and "Install Idle Tour first" in prompts[-1]

@@ -1,7 +1,7 @@
 # Wheel refreshers and cabinet helpers
 
-The GUI's **Custom Wheels** page manages refreshers, installation and startup
-scheduling. All tools share `.spindoctor/config.json`.
+The GUI's **Custom Wheels** page refreshes these wheels, now or at login, and its
+**Cabinet Tools** page installs the helpers. All tools share `.spindoctor/config.json`.
 
 ## Wheel builders
 
@@ -17,7 +17,8 @@ spindoctor-recent rebuild --limit 20 --apply
 spindoctor-stats build-wheel --limit 25 --apply
 ```
 
-Favorites sorts by display title and imports HyperSpin favorites during rebuild.
+Favorites sorts by display title and follows HyperSpin's favorites during rebuild
+([what joins and what leaves](workflows.md#favorites)).
 `spindoctor-fav add` / `remove` take the same `--wheel own|favorites|both` as
 `spindoctor fav add` / `remove` (add: the game's own wheel by default), and
 preview until `--apply`.
@@ -99,20 +100,19 @@ and names it, and uninstall leaves it in place. Rename it to use the helper.
 Existing custom art, videos and stills are preserved; uninstall only removes files
 still matching SpinDoctor's bytes, and the main menu video with the last helper.
 
-In the GUI it's **Custom Wheels → Cabinet tools for HyperSpin**. Each tool is
-listed with what it does and where it is installed (refreshed after each
-install or uninstall, or with **Check status**):
+In the GUI it's **Cabinet Tools**. Each tool is listed with what it does and where
+it is installed; click a row to read more about it:
 
-- **Wheel entries**: pick the wheel (Toolkit, if you have one), check the tools and
-  click **Install into Toolkit wheel** or **Uninstall from Toolkit wheel**;
-  the buttons name the wheel picked and follow **Apply changes** (off: a
-  preview). **Or for HyperHQ's Tools menu** writes the same tools as `.bat`
-  files to a folder instead; a folder of your own is remembered, and
+- **Tools on a wheel**: pick **On the wheel** (Toolkit, if you have one) or **In a
+  folder** for HyperHQ's Tools menu, check the tools, and click **Install checked**
+  or **Uninstall checked**. A folder of your own is remembered, and
   `uninstall-tools` looks there too.
-- **Start with HyperSpin**: `idle-tour` and `hyperspin-watchdog`, with
-  **Add to HyperSpin's startup** and **Remove from HyperSpin's startup**.
+- **Beside HyperSpin**: `idle-tour` and `hyperspin-watchdog`, with
+  **Add to startup** and **Remove**.
 
-![Cabinet tools for HyperSpin, with the Toolkit wheel picked and nothing installed yet](screenshots/07-custom-wheels-cabinet-tools.png)
+All of them follow **Apply changes** (off: a preview).
+
+![Cabinet Tools, with the Toolkit wheel picked and nothing installed yet](screenshots/08-cabinet-tools.png)
 
 Helpers run through the EXE that wrote them. If you move or rename it, open
 SpinDoctor once from its new place: the helpers then run it from there. The GUI
@@ -150,14 +150,20 @@ taskbar. Resolution changes are saved. LED reset needs the compatible
 
 ## Wiring into Windows startup
 
-In **Custom Wheels → Auto-refresh on cabinet startup**, enable the logon task,
-or disable it; **Status** says which it is. It runs the number of minutes you set after
-HyperSpin's intro video ends, or 10 minutes after login if HyperSpin hasn't started.
-A task enabled in 5.0.0 or earlier counts from the login until you click **Enable auto-run** again. Generated BAT/VBS shims run embedded workers
-hidden at low priority. Task Scheduler permissions depend on local policy.
-The intro-video task is separate.
+```text
+spindoctor autorefresh schedule --apply
+spindoctor autorefresh status
+spindoctor autorefresh remove --apply
+```
 
-![Auto-refresh on cabinet startup: the delay, the status and the buttons for auto-run](screenshots/07-custom-wheels-auto-refresh.png)
+Or use **Turn on** and **Turn off** next to **At Windows login** on the Custom
+Wheels page. All three wheels are then refreshed at every login,
+`--delay-minutes` after HyperSpin's intro video ends, or 10 minutes after login
+if HyperSpin hasn't started. Scheduling it again keeps the wait it has unless you
+give another one. A task set up in 5.0.0 or earlier counts from the login until
+you click **Update** or schedule it again. Generated BAT/VBS shims run embedded
+workers hidden at low priority. Task Scheduler permissions depend on local policy.
+The intro-video task is separate.
 
 After moving the EXE or upgrading from older releases, regenerate installed
 helpers. Both tasks run the EXE by absolute path: opening the GUI points them

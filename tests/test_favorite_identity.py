@@ -56,7 +56,7 @@ def test_sync_reads_native_favorite_flag_in_utf16_xml(tmp_path, config_home):
     )
     store = FavoriteStore()
 
-    count, warnings, _notes = sync_native(store, cfg)
+    count, warnings, _notes = sync_native(store, cfg)[:3]
 
     assert count == 1
     assert not warnings

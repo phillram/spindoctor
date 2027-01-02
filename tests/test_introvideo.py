@@ -68,6 +68,15 @@ def test_list_videos_shows_disabled_separately(layout):
     assert names == {"Capcom Intro.mp4": False, "FF16 Victory Theme.mp4": True}
 
 
+def test_list_videos_marks_the_one_that_plays_next(layout):
+    cfg, pool_dir, target = layout
+    assert not any(v.plays_next for v in list_videos(cfg))      # no intro there yet
+    target.write_bytes(FF16)
+    assert [v.filename for v in list_videos(cfg) if v.plays_next] == ["FF16 Victory Theme.mp4"]
+    remove_videos(cfg, ["FF16 Victory Theme.mp4"], apply=True)  # out of rotation, and still next
+    assert [v.filename for v in list_videos(cfg) if v.plays_next] == ["FF16 Victory Theme.mp4"]
+
+
 def test_add_video_dry_run_does_not_copy(layout, tmp_path):
     cfg, pool_dir, _target = layout
     source = tmp_path / "new.mp4"

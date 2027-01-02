@@ -56,13 +56,12 @@ def _interpret_schtasks_error(operation: str, output: str) -> str:
     if "already exists" in lower:
         return (
             f"Could not {operation} — a task with this name is already "
-            "registered. Remove it first with the Disable auto-run button, then "
-            "try again."
+            "registered. Turn it off first, then try again."
         )
     if "does not exist" in lower or "specified task does not exist" in lower:
         return (
             f"Could not {operation} — no task is currently registered. "
-            "Use the Enable auto-run button to create one."
+            "Turn it on to create one."
         )
     if "the system cannot find" in lower:
         return (

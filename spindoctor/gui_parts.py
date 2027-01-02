@@ -5,12 +5,24 @@ pixel and font helpers. Nothing here reads or changes the cabinet.
 """
 from __future__ import annotations
 
+from datetime import date, datetime
 from typing import Callable, Iterable, Optional, Sequence, Tuple, Union
 
 CHECKED = "☑"
 UNCHECKED = "☐"
 # Row colors by state. The state is always in words too, never in color alone.
 ROW_COLORS = {"ok": "#8fd18f", "bad": "#ff8f8f", "warn": "#ffb070", "dim": "#aaaaaa"}
+
+
+def day_and_time(when: datetime, today: Optional[date] = None) -> str:
+    """*when* the way a list says it: "Today 14:40", "Yesterday 09:05", "3 June 14:40"."""
+    today = today or date.today()
+    days = (today - when.date()).days
+    if days in (0, 1):
+        day = ("Today", "Yesterday")[days]
+    else:
+        day = f"{when.day} {when:%B}" + ("" if when.year == today.year else f" {when.year}")
+    return f"{day} {when:%H:%M}"
 
 
 class Fold:
@@ -76,14 +88,16 @@ class Table:
     *columns* are ``(key, heading, width)`` or ``(key, heading, width, stretch)``,
     with the width in 96-DPI pixels. A column that doesn't stretch grows to twice
     that for a longer text. The list is as tall as its rows, between two and *height*. With *checks*, a first column of boxes is toggled by a click or
-    the space bar, and ``checked()`` gives the ids of the checked rows.
+    the space bar, and ``checked()`` gives the ids of the checked rows. With
+    *can_clear*, a second click on the picked row, a click below the rows, or Esc
+    picks nothing again, for a list where no row picked means something too.
 
     Pack ``frame``; ``tree`` is the Treeview.
     """
 
     def __init__(self, app, parent, columns: Sequence[Tuple], *, height: int = 8,
                  selectmode: str = "browse", empty: str = "", checks: bool = False,
-                 on_check: Optional[Callable[[], None]] = None) -> None:
+                 on_check: Optional[Callable[[], None]] = None, can_clear: bool = False) -> None:
         self.checks, self._on_check, self._height = checks, on_check, max(2, height)
         keys = (["_check"] if checks else []) + [column[0] for column in columns]
         self._app, self._columns, self._longest = app, [], {}
@@ -116,6 +130,9 @@ class Table:
         if checks:
             self.tree.bind("<Button-1>", self._clicked, add="+")
             self.tree.bind("<space>", self._space, add="+")
+        if can_clear:
+            self.tree.bind("<Button-1>", self._click_clears, add="+")
+            self.tree.bind("<Escape>", self._escape_clears, add="+")
         self._fit()
 
     # -- rows --------------------------------------------------------------
@@ -189,6 +206,28 @@ class Table:
     def _wrap_empty(self, event) -> None:
         self._empty.configure(wraplength=max(1, event.width - 20))
 
+    # -- picking nothing ---------------------------------------------------
+    def _click_clears(self, event):
+        row = self.tree.identify_row(event.y)
+        picked = self.tree.selection()
+        if row:
+            # With Shift or Ctrl held, the click changes a longer selection.
+            again = picked == (row,) and not event.state & 0x0005
+        else:
+            again = bool(picked) and self.tree.identify_region(event.x, event.y) == "nothing"
+        if not again:
+            return None
+        self.tree.focus_set()
+        self.tree.selection_remove(*picked)
+        return "break"
+
+    def _escape_clears(self, _event):
+        picked = self.tree.selection()
+        if not picked:
+            return None
+        self.tree.selection_remove(*picked)
+        return "break"
+
     # -- check boxes -------------------------------------------------------
     def _toggle(self, iids: Sequence[str]) -> None:
         on = not all(self.tree.set(iid, "_check") == CHECKED for iid in iids)
@@ -212,6 +251,76 @@ class Table:
         if iids:
             self._toggle(iids)
         return "break"
+
+
+class LoginTask:
+    """A row that turns on and off what Windows runs after each login.
+
+    It reads ``<on or off> [minutes] <after> [Turn on, Save, or Update] [Turn off]``,
+    with a line below for what went wrong, and says only *elsewhere* where there
+    is no Windows. ``minutes`` is the box's variable: it follows what :meth:`show`
+    gets until somebody types in it.
+    """
+
+    def __init__(self, app, parent, *, on: str, off: str, elsewhere: str, after: str,
+                 save: Callable[[], None], turn_off: Callable[[], None]) -> None:
+        self._on, self._off, self._elsewhere, self._given = on, off, elsewhere, ""
+        self.frame = app.ttk.Frame(parent)
+        row = app.ttk.Frame(self.frame)
+        row.pack(fill="x")
+        self.state = app.ttk.Label(row, text="Checking what Windows runs at login…")
+        self.state.pack(side="left")
+        self._controls = app.ttk.Frame(row)
+        self.minutes = app.tk.StringVar(master=app.root)
+        box = app.ttk.Spinbox(self._controls, from_=0, to=60, textvariable=self.minutes, width=5)
+        box.pack(side="left", padx=6)
+        box.bind("<Return>", lambda _e: save())
+        app.ttk.Label(self._controls, text=after).pack(side="left")
+        self.save = app.ttk.Button(self._controls, text="Turn on", command=save)
+        self.save.pack(side="left", padx=(8, 0))
+        self.turn_off = app.ttk.Button(self._controls, text="Turn off", command=turn_off)
+        self._note = app._responsive_label(self.frame, text="")
+        self._note.configure(style="Warn.TLabel")
+
+    def show(self, *, registered: bool = False, stale: bool = False, minutes: Optional[float] = None,
+             problem: str = "", failed: bool = False) -> None:
+        """*problem* is why the task can't be read, and *failed* says that the
+        last try to turn it on didn't work: then it never reads as on."""
+        if minutes is not None:
+            if self.minutes.get() == self._given:
+                self.minutes.set(f"{minutes:g}")
+            self._given = f"{minutes:g}"
+        windows_only = problem == "Windows only"
+        note = ""
+        if problem:
+            text = self._elsewhere if windows_only else "Couldn't check what Windows runs at login."
+            note = "" if windows_only else problem
+        elif failed:
+            text = "Couldn't be turned on."
+            note = ("Output says why. If Windows refused it, close SpinDoctor, right-click it, pick Run as "
+                    "administrator, and try again.")
+        elif registered:
+            text = self._on
+            if stale:
+                note = "It is out of date: SpinDoctor was moved or updated since. Click Update."
+        else:
+            text = self._off
+        self.state.configure(text=text, style="Dim.TLabel" if windows_only else "TLabel")
+        self.save.configure(text="Update" if stale and not failed else "Save" if registered and not failed
+                            else "Turn on")
+        if registered or (problem and not windows_only):
+            self.turn_off.pack(side="left", padx=(6, 0))
+        else:
+            self.turn_off.pack_forget()
+        if windows_only:
+            self._controls.pack_forget()
+        else:
+            self._controls.pack(side="left")
+        self._note.configure(text=note)
+        if note:
+            self._note.pack(fill="x", pady=(2, 0))
+        else:
+            self._note.pack_forget()
 
 
 MenuItems = Sequence[Optional[Tuple[str, Callable[[], None]]]]

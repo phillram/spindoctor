@@ -249,7 +249,11 @@ def test_build_most_played_wheel_writes_db_media_and_launchers(
     assert len(inis) == 1
 
 
-def test_build_most_played_wheel_adds_to_main_menu(config_home, tmp_path):
+def test_build_most_played_wheel_adds_itself_to_the_main_menu_once(config_home, tmp_path):
+    """Every login refresh put it back after it was taken off the menu."""
+    from spindoctor import mainmenu
+    from spindoctor.recent import clear_wheel_artifacts
+
     hs = tmp_path / "hs"
     roms = tmp_path / "roms"
     rl = tmp_path / "rl"
@@ -281,9 +285,18 @@ def test_build_most_played_wheel_adds_to_main_menu(config_home, tmp_path):
 
     build_most_played_wheel(cfg, limit=5, media_mode=LinkMode.COPY)
 
-    menu_xml = (hs / "Databases" / "Main Menu"
-                / "Main Menu.xml").read_text(encoding="utf-8")
-    assert "Most Played" in menu_xml
+    def on_menu():
+        return "Most Played" in [e.system for e in mainmenu.load_main_menu(cfg).entries]
+
+    assert on_menu()
+    menu = mainmenu.load_main_menu(cfg)
+    mainmenu.remove_system(menu, "Most Played")
+    mainmenu.save_main_menu(menu, cfg)
+    build_most_played_wheel(cfg, limit=5, media_mode=LinkMode.COPY)
+    assert not on_menu()
+    clear_wheel_artifacts(cfg, "Most Played", dry_run=False)
+    build_most_played_wheel(cfg, limit=5, media_mode=LinkMode.COPY)
+    assert not on_menu()
 
 
 def test_build_most_played_wheel_respects_limit(config_home, tmp_path):

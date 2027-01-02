@@ -12,7 +12,7 @@ spindoctor lightgun audit
 spindoctor lightgun configure --system "Sega Naomi"
 ```
 
-![The Lightgun page](screenshots/10-lightgun.png)
+![The Lightgun page](screenshots/11-lightgun.png)
 
 Detection with Apply marks the systems it finds wired as light-gun systems in
 SpinDoctor's own settings. Configuration previews until `--apply`.

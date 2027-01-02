@@ -3180,10 +3180,22 @@ def fav_remove(system_name, rom_name, wheel, apply_changes):
 
 
 @fav_group.command("list")
-def fav_list():
+@click.option("--json", "as_json", is_flag=True,
+              help="Print JSON: each favorite with whether HyperSpin marks it, and whether it is on "
+                   "the Favorites wheel, after a look through every wheel's own list.")
+def fav_list(as_json):
     """List every entry in the favorites store."""
-    from .favorites import load_store
+    from .favorites import favorite_rows, gone_favorites, load_store
+    config = _cfg()
     store = load_store()
+    if as_json:
+        rows, result = favorite_rows(store, config)
+        click.echo(json.dumps({
+            "wheel": store.target_system,
+            "favorites": [row._asdict() for row in rows],
+            "notes": result.warnings + result.kept,
+        }, indent=2))
+        return
     if not store.entries:
         console.print("[dim]No favorites set.[/dim]")
         return
@@ -3192,13 +3204,18 @@ def fav_list():
     tbl.add_column("ROM", style="yellow")
     tbl.add_column("Display name")
     tbl.add_column("Added", style="dim")
+    gone = gone_favorites(store.entries, config)
+    if gone:
+        tbl.add_column("On the wheel")
     for e in store.entries:
-        tbl.add_row(e.system, e.rom_name, e.display_name, e.added)
+        tbl.add_row(e.system, e.rom_name, e.display_name, e.added,
+                    *(["[yellow]no, the game is gone[/yellow]" if e in gone else "yes"] if gone else []))
     console.print(tbl)
 
 
-def _run_native_sync(store, config, verbose: bool):
-    """Run favorites.sync_native with a live per-console counter.
+def _run_native_sync(store, config, verbose: bool, apply_changes: bool, src_cache=None):
+    """Run favorites.sync_native with a live per-console counter, save what it
+    changed with *apply_changes*, and print it.
 
     In a terminal, renders an in-place ``Scanning <System> (i/N)…`` status
     line while the crawl runs.  When stdout is a pipe (e.g. the GUI capturing
@@ -3209,65 +3226,79 @@ def _run_native_sync(store, config, verbose: bool):
     *verbose*, per-console detail lines (newline-terminated, pipe-safe) are
     printed regardless.
     """
-    from .favorites import sync_native
+    from .favorites import save_synced, sync_lines, sync_native
 
     def log_cb(msg: str) -> None:
-        console.print(f"[dim]{msg}[/dim]")
+        console.print(f"[dim]{escape(msg)}[/dim]")
 
     log = log_cb if verbose else None
 
     if not sys.stdout.isatty():
         # Pipe / redirect: no live status, just the (optional) verbose lines.
-        return sync_native(store, config, log_cb=log, verbose=verbose)
-
-    with console.status("[cyan]Scanning consoles for favorites…[/cyan]") as status:
-        def progress_cb(index: int, total: int, system: str) -> None:
-            status.update(
-                f"[cyan]Scanning[/cyan] {system} [dim]({index}/{total})[/dim]…"
+        result = sync_native(store, config, log_cb=log, verbose=verbose, src_cache=src_cache)
+    else:
+        with console.status("[cyan]Scanning consoles for favorites…[/cyan]") as status:
+            def progress_cb(index: int, total: int, system: str) -> None:
+                status.update(
+                    f"[cyan]Scanning[/cyan] {escape(system)} [dim]({index}/{total})[/dim]…"
+                )
+            result = sync_native(
+                store, config,
+                progress_cb=progress_cb,
+                log_cb=log,
+                verbose=verbose,
+                src_cache=src_cache,
             )
-        return sync_native(
-            store, config,
-            progress_cb=progress_cb,
-            log_cb=log,
-            verbose=verbose,
+    saved: list[str] = []
+    if apply_changes:
+        result, saved = save_synced(store, config, result)
+    for w in result.warnings:
+        console.print(f"[yellow]WARNING:[/yellow] {escape(w)}")
+    styles = {"+": "[green]+[/green]", "-": "[yellow]-[/yellow]"}
+    for kind, text in sync_lines(result, applied=apply_changes):
+        if kind == "note":
+            console.print(f"[yellow]  note: {escape(text)}[/yellow]", highlight=False)
+        else:
+            console.print(f"  {styles[kind]} {escape(text)}", highlight=False)
+    for line in saved:
+        console.print(f"[dim]  note: {escape(line)}[/dim]", highlight=False)
+    if result.added:
+        console.print(f"[green]+[/green] {'synced' if apply_changes else 'would sync'} {result.added} new "
+                      "favorite(s) from HyperSpin per-system lists.")
+    elif not result.marked:
+        console.print(
+            "[dim]sync: 0 favorites found in HyperSpin per-system lists — "
+            "add favorites with the F key in HyperSpin or use[/dim] "
+            "[cyan]spindoctor fav add[/cyan]"
         )
+    else:
+        console.print("[dim]sync: no new favorites in HyperSpin per-system lists.[/dim]")
+    for note in result.notes:
+        console.print(f"[dim]  note: {escape(note)}[/dim]")
+    return result
 
 
 @fav_group.command("sync")
 @click.option("--verbose", "-v", is_flag=True,
               help="Show each console as it is scanned.")
 @click.option("--apply", "apply_changes", is_flag=True,
-              help="Save the favorites (default: preview what would be added).")
+              help="Save the favorites (default: preview what would change).")
 def fav_sync(verbose, apply_changes):
-    """Pull HyperSpin's per-system favorites into the cross-system store.
+    """Bring your favorites in line with the ones marked in HyperSpin.
 
     HyperSpin's built-in F-key writes per-system Favorites lists. This
-    command merges them into your cross-system favorites so you can use
-    either workflow. Previews by default; pass --apply to save them.
+    command adds them to your cross-system favorites so you can use
+    either workflow, and takes off the ones that came from there and that
+    HyperSpin no longer marks. Favorites added only to the Favorites wheel
+    stay, and so does everything whose list or database is missing, empty,
+    or unreadable. The list is copied before anything leaves it.
+    Previews by default; pass --apply to save.
     """
-    from .favorites import load_store, save_store
+    from .favorites import load_store
     config = _checked_cfg()
     store = load_store()
     _print_dry_run(apply_changes, "No favorites will be saved.")
-    before = len(store.entries)
-    n, sync_warns, sync_notes = _run_native_sync(store, config, verbose)
-    if apply_changes and n:
-        save_store(store, tmp_dir=config.effective_atomic_tmp_dir)
-    for w in sync_warns:
-        console.print(f"[yellow]WARNING:[/yellow] {w}")
-    if n > 0:
-        for entry in store.entries[before:]:
-            console.print(f"  {escape(entry.system)}: {escape(entry.rom_name)}", highlight=False)
-        console.print(f"[green]+[/green] {'synced' if apply_changes else 'would sync'} {n} new "
-                      "favorite(s) from HyperSpin per-system lists.")
-    else:
-        console.print(
-            "[dim]sync: 0 new favorites found in HyperSpin per-system lists — "
-            "add favorites with the F key in HyperSpin or use[/dim] "
-            "[cyan]spindoctor fav add[/cyan]"
-        )
-    for note in sync_notes:
-        console.print(f"[dim]  note: {note}[/dim]")
+    _run_native_sync(store, config, verbose, apply_changes)
 
 
 @fav_group.command("rebuild")
@@ -3284,12 +3315,16 @@ def fav_rebuild(media_mode, apply_changes, verbose):
 
     \b
     Idempotent — safe to run on every boot. Steps:
-      0. Sync HyperSpin per-system F-key favorites into the store
+      0. Add the favorites marked in HyperSpin, and take off the ones
+         that came from there and are no longer marked (see 'fav sync')
       1. Write Databases/<Favorites>/<Favorites>.xml from favorites.json
       2. Mirror media (hardlinks by default; falls back to copy)
       3. Write per-game PCLauncher INIs that route via RocketLauncher
+
+    A favorite whose game is gone from its system's database stays in the
+    list, but off the wheel until the game is back.
     """
-    from .favorites import load_store, rebuild, save_store
+    from .favorites import gone_lines, load_store, rebuild
     from .medialink import LinkMode
     config = _checked_cfg()
     _warn_rocketlauncher_dir(config)
@@ -3297,25 +3332,14 @@ def fav_rebuild(media_mode, apply_changes, verbose):
     # step's output.
     _print_dry_run(apply_changes)
     store = load_store()
-    synced, sync_warns, sync_notes = _run_native_sync(store, config, verbose)
-    for w in sync_warns:
-        console.print(f"[yellow]WARNING:[/yellow] {w}")
-    if synced > 0:
-        if apply_changes:
-            save_store(store, tmp_dir=config.effective_atomic_tmp_dir)
-        console.print(f"[green]+[/green] {'synced' if apply_changes else 'would sync'} {synced} "
-                      "favorite(s) from HyperSpin per-system lists.")
-    else:
-        console.print(
-            "[dim]sync: 0 found in HyperSpin per-system lists — add favorites "
-            "with the F key in HyperSpin or use[/dim] [cyan]spindoctor fav add[/cyan]"
-        )
-    for note in sync_notes:
-        console.print(f"[dim]  note: {note}[/dim]")
+    src_cache: dict = {}
+    _run_native_sync(store, config, verbose, apply_changes, src_cache)
     skip_media = media_mode == "none"
     mode = LinkMode.AUTO if skip_media else LinkMode(media_mode)
     summary = rebuild(store, config, media_mode=mode, skip_media=skip_media,
-                      dry_run=not apply_changes, verbose=verbose)
+                      dry_run=not apply_changes, verbose=verbose, src_cache=src_cache)
+    for line in gone_lines(summary.gone, applied=apply_changes):
+        console.print(f"[yellow]  note: {escape(line)}[/yellow]", highlight=False)
     _print_synth_summary("Favorites", summary)
     if apply_changes:
         _sync_ledblinky_collection(config, store.target_system, apply_changes)
@@ -3416,7 +3440,8 @@ def recent_rebuild(limit, target_system, media_mode, apply_changes, verbose):
 
 @recent_group.command("list")
 @click.option("--limit", type=int, default=20)
-def recent_list(limit):
+@click.option("--json", "as_json", is_flag=True, help="Print JSON.")
+def recent_list(limit, as_json):
     """Print the top-N games by last-played timestamp.
 
     The × column is real plays, as in stats-report: RocketLauncher saves
@@ -3426,6 +3451,12 @@ def recent_list(limit):
     config = _cfg()
     read_warnings: list[str] = []
     records = top_recent(collect_play_records(config, warnings=read_warnings), limit=limit)
+    if as_json:
+        click.echo(json.dumps({"games": [
+            {"system": r.system, "rom_name": r.rom_name, "last_played": r.isoformat(), "plays": r.play_count}
+            for r in records
+        ], "warnings": read_warnings}, indent=2))
+        return
     for w in read_warnings:
         console.print(f"[yellow]WARNING:[/yellow] {escape(w)}")
     if not records:
@@ -3662,6 +3693,8 @@ def introvideo_list():
         tbl.add_column("Plays in HyperSpin")
         for v in videos:
             status = "[green]enabled[/green]" if v.enabled else "[dim]disabled[/dim]"
+            if v.plays_next:
+                status += ", [green]plays next[/green]"
             size = f"{v.size_bytes / 1_048_576:.1f} MB" if v.size_bytes else "-"
             plays = "[green]yes[/green]" if v.problem is None else f"[red]no[/red]: {escape(v.problem)}"
             length = _fmt_duration(v.seconds) if v.seconds is not None else "-"
@@ -4479,8 +4512,9 @@ def stats_report_build_wheel(limit, target_system, media_mode,
     \b
     Mirrors `recent rebuild` — top-N games by total playtime, written
     as a synthetic system with hardlinked media + per-game launchers
-    that route back through RocketLauncher.  Idempotent: also adds the
-    new system to the Main Menu (no-op if already there).
+    that route back through RocketLauncher.  The first build also adds the
+    wheel to the Main Menu; later ones leave the menu alone, so a wheel you
+    took off it stays off ([cyan]mainmenu add[/cyan] puts it back).
 
     Dry-run by default.  Pass [cyan]--apply[/cyan] to write.
     """
@@ -4751,6 +4785,130 @@ def _scrub_picked_stats(config, plan, apply_changes: bool) -> None:
         "rebuilt: spindoctor recent rebuild --apply and spindoctor stats-report "
         "build-wheel --apply (GUI: Custom Wheels).[/dim]"
     )
+
+
+@cli.group("autorefresh")
+def autorefresh_group():
+    """Refresh Favorites, Recently Played, and Most Played at each Windows login.
+
+    \b
+    A Windows Task Scheduler logon task ('SpinDoctor Refresh Wheels') runs a
+    small hidden script from ~/.spindoctor. It waits for HyperSpin's intro
+    to end, then runs 'fav rebuild', 'recent rebuild', and 'stats-report
+    build-wheel' at the lowest priority. Windows-only.
+    """
+
+
+@autorefresh_group.command("schedule")
+@click.option("--delay-minutes", type=click.FloatRange(0, 1440), default=None,
+              help="Refresh this many minutes after HyperSpin's intro video ends "
+                   "or is skipped (0 = as soon as it has). Default: what the "
+                   "task was set to before, or 2.")
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="Write the launcher files and register the task "
+                   "(default: preview).")
+def autorefresh_schedule(delay_minutes, apply_changes):
+    """Turn the login refresh on, or update it.
+
+    The wait is before SpinDoctor loads, so the refresh never makes the intro
+    stutter. If HyperSpin hasn't started 10 minutes after login, it runs then.
+    Run it again after moving SpinDoctor or to change the wait.
+    """
+    from . import autostart
+    from .autorefresh import schedule
+
+    _print_dry_run(apply_changes, "Nothing will be written or registered.")
+    try:
+        task = schedule(apply=apply_changes, delay_minutes=delay_minutes)
+    except autostart.NotSupportedError as exc:
+        err_console.print(f"[red]{escape(str(exc))}[/red]")
+        sys.exit(1)
+    except (ValueError, RuntimeError, OSError) as exc:
+        err_console.print(f"[red]Could not turn on the login refresh:[/red] {escape(str(exc))}")
+        sys.exit(1)
+    if not apply_changes:
+        console.print(f"Would write [cyan]{escape(str(task.bat_path))}[/cyan] and "
+                      f"[cyan]{escape(str(task.vbs_path))}[/cyan]")
+        console.print("Would register Task Scheduler task [cyan]SpinDoctor Refresh Wheels[/cyan], which refreshes "
+                      f"the wheels {task.minutes:g} minute(s) after HyperSpin's intro video ends.")
+        return
+    console.print(f"[green]✓[/green] wrote {escape(str(task.bat_path))}")
+    console.print(f"[green]✓[/green] wrote {escape(str(task.vbs_path))}")
+    console.print("[green]✓[/green] registered Task Scheduler task [cyan]SpinDoctor Refresh Wheels[/cyan]")
+    if task.output:
+        console.print(f"[dim]{escape(task.output)}[/dim]")
+    console.print(f"[dim]From the next login, it refreshes the wheels {task.minutes:g} minute(s) after HyperSpin's "
+                  "intro video ends.[/dim]")
+
+
+@autorefresh_group.command("remove")
+@click.option("--apply", "apply_changes", is_flag=True,
+              help="Remove the task (default: preview).")
+def autorefresh_remove(apply_changes):
+    """Turn the login refresh off. The wheels stay as they are."""
+    from . import autostart
+    from .autorefresh import remove
+
+    _print_dry_run(apply_changes, "Nothing will be removed.")
+    try:
+        task = remove(apply=apply_changes)
+    except autostart.NotSupportedError as exc:
+        err_console.print(f"[red]{escape(str(exc))}[/red]")
+        sys.exit(1)
+    except RuntimeError as exc:
+        err_console.print(f"[red]Could not turn off the login refresh:[/red] {escape(str(exc))}")
+        sys.exit(1)
+    if not task.registered:
+        console.print("[dim]The login refresh is off already: nothing to remove.[/dim]")
+        return
+    console.print(f"{'[green]✓[/green] removed' if apply_changes else 'Would remove'} Task Scheduler task "
+                  "[cyan]SpinDoctor Refresh Wheels[/cyan]")
+    if task.output:
+        console.print(f"[dim]{escape(task.output)}[/dim]")
+
+
+@autorefresh_group.command("status")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON.")
+def autorefresh_status(as_json):
+    """Show the three wheels, when each was refreshed, and the login refresh."""
+    from . import autostart
+    from .autorefresh import status, wheels
+    from .favorites import load_store
+
+    config = _cfg()
+    rows = wheels(config, load_store().target_system)
+    problem, task = "", None
+    try:
+        task = status()
+    except autostart.NotSupportedError:
+        problem = "Windows only"
+    except RuntimeError as exc:
+        problem = str(exc)
+    if as_json:
+        click.echo(json.dumps({
+            "wheels": [row._asdict() for row in rows],
+            "login_refresh": task._asdict() if task else None,
+            "problem": problem,
+        }, indent=2))
+        return
+    tbl = Table(title="Wheels SpinDoctor builds", box=box.ROUNDED)
+    tbl.add_column("Wheel", style="cyan")
+    tbl.add_column("Games", justify="right")
+    tbl.add_column("Refreshed")
+    tbl.add_column("Main Menu")
+    for row in rows:
+        tbl.add_row(escape(row.name), "-" if row.games is None else str(row.games),
+                    (row.refreshed or "never").replace("T", " "), row.main_menu)
+    console.print(tbl)
+    if task is None:
+        console.print(f"Login refresh: [yellow]{escape(problem)}[/yellow]")
+    elif not task.registered:
+        console.print("Login refresh: off. Turn it on: [cyan]spindoctor autorefresh schedule --apply[/cyan]")
+    elif task.stale:
+        console.print("Login refresh: [yellow]out of date[/yellow]: an older SpinDoctor set it up, or a file it runs "
+                      "is gone. Fix it: [cyan]spindoctor autorefresh schedule --apply[/cyan]")
+    else:
+        console.print(f"Login refresh: on, {task.minutes:g} minute(s) after HyperSpin's intro ends.")
 
 
 @cli.command("scrub")
@@ -6293,9 +6451,9 @@ def install_tools(tools, output_dir, add_to_system, after_intro_minutes, apply_c
             )
         if any(p.stem == "Refresh All" for p in written_bats):
             console.print(
-                "[dim]Run on boot:[/dim] use the GUI's Custom Wheels tab → "
-                "Auto-refresh on cabinet startup → Enable auto-run, or schedule "
-                "the generated [cyan]Refresh All.bat[/cyan] via Windows Task "
+                "[dim]Run on boot:[/dim] turn on the refresh at Windows login on the GUI's "
+                "Custom Wheels page, or with [cyan]spindoctor autorefresh schedule --apply[/cyan]. "
+                "Or schedule the generated [cyan]Refresh All.bat[/cyan] yourself in Windows Task "
                 "Scheduler (trigger: 'At log on')."
             )
         if startup:
@@ -6999,7 +7157,7 @@ def toolkit_idle_tour(settings_path, self_test):
     Enabled=true), which Windows doesn't see, it changes wheels only right
     after an idle spin lands, and presses no Down or Up.
     Change the settings with `spindoctor toolkit idle-tour-settings` or the
-    GUI's Custom Wheels tab. Logged to ~/.spindoctor/toolkit.log.
+    GUI's Cabinet Tools page. Logged to ~/.spindoctor/toolkit.log.
     """
     if sys.platform != "win32":
         err_console.print("[red]spindoctor toolkit idle-tour runs on Windows only.[/red]")
@@ -7068,9 +7226,11 @@ def toolkit_hyperspin_watchdog(settings_path, self_test):
 @click.option("--exe", "exe_path", type=click.Path(dir_okay=False), default=None,
               help="The HyperSpin.exe to change. Default: the one in hyperspin_dir.")
 @click.option("--off", is_flag=True, help="Clear the mark again: back to 2 GB.")
+@click.option("--json", "as_json", is_flag=True,
+              help="Only print how much memory HyperSpin can use now, as JSON.")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Change the file, after a backup (default: show what would change).")
-def toolkit_hyperspin_4gb(exe_path, off, apply_changes):
+def toolkit_hyperspin_4gb(exe_path, off, as_json, apply_changes):
     """Let HyperSpin use 4 GB of memory instead of 2 GB.
 
     \b
@@ -7091,17 +7251,22 @@ def toolkit_hyperspin_4gb(exe_path, off, apply_changes):
     from .startup_script import backup
 
     config = _cfg()
-    if exe_path:
-        exe = Path(exe_path)
-    elif config.hyperspin_dir:
-        exe = Path(config.hyperspin_dir) / "HyperSpin.exe"
-    else:
+    exe = Path(exe_path) if exe_path else (
+        Path(config.hyperspin_dir) / "HyperSpin.exe" if config.hyperspin_dir else None)
+    header = hw.read_exe_header(exe) if exe is not None and exe.is_file() else None
+    if as_json:
+        memory = None if header is None else 4 if header.large_address_aware or not header.is_32bit else 2
+        problem = ("" if header is not None else "hyperspin_dir is not set" if exe is None
+                   else "HyperSpin.exe is not a Windows program" if exe.is_file() else f"{exe} is not there")
+        click.echo(json.dumps({"exe": str(exe or ""), "memory_gb": memory, "can_change": bool(
+            header is not None and header.is_32bit), "problem": problem}, indent=2))
+        return
+    if exe is None:
         err_console.print("[red]hyperspin_dir is not set.[/red] Set it, or pass --exe.")
         sys.exit(1)
     if not exe.is_file():
         err_console.print(f"[red]Not found:[/red] {escape(str(exe))}", highlight=False)
         sys.exit(1)
-    header = hw.read_exe_header(exe)
     if header is None:
         err_console.print(f"[red]Not a Windows program:[/red] {escape(str(exe))}", highlight=False)
         sys.exit(1)

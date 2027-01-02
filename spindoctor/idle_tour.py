@@ -232,7 +232,7 @@ DEFAULT_SETTINGS_TEXT = (
     "; seconds before it starts). The tour only changes wheels while it runs.\r\n"
     "[IdleTour]\r\n"
     "; 0 switches the tour off without touching the Startup Script.\r\n"
-    "; SpinDoctor's GUI (Custom Wheels tab) and spindoctor toolkit\r\n"
+    "; SpinDoctor's GUI (Cabinet Tools page) and spindoctor toolkit\r\n"
     "; idle-tour-settings change these values; comments and other lines stay.\r\n"
     "Enabled=1\r\n"
     + SETTING_TEXT +
