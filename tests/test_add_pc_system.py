@@ -166,7 +166,7 @@ def test_add_pc_system_no_rename_accepts_proposals(cabinet):
 
 
 def test_add_pc_system_removes_stale_games(cabinet, monkeypatch):
-    """Re-running after a game is uninstalled removes it from the DB and INIs."""
+    """Re-running with --remove-missing takes an uninstalled game off the wheel, with its INI."""
     monkeypatch.setattr("builtins.input", lambda _prompt="": "")
 
     runner = CliRunner()
@@ -200,6 +200,7 @@ def test_add_pc_system_removes_stale_games(cabinet, monkeypatch):
             "--no-system-media",
             "--no-game-media",
             "--no-interactive",
+            "--remove-missing",
             "--apply",
         ],
         catch_exceptions=False,

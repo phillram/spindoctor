@@ -44,7 +44,7 @@ Bootstrap a PC/Windows/Steam games system end-to-end.
 
 Arguments: `SYSTEM_NAME`.
 
-Options: `--rename/--no-rename`, `--no-interactive`, `--no-menu`, `--no-system-media`, `--no-db`, `--no-game-media`, `--no-pclauncher`, `--overwrite-pclauncher`, `--pick-media`, `--source`, `--apply`, `--output-dir`, `--verbose`, `--help`.
+Options: `--rename/--no-rename`, `--no-interactive`, `--no-menu`, `--no-system-media`, `--no-db`, `--no-game-media`, `--no-pclauncher`, `--overwrite-pclauncher`, `--remove-missing`, `--pick-media`, `--source`, `--apply`, `--output-dir`, `--verbose`, `--help`.
 
 
 ## `add-system`

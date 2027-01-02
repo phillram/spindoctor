@@ -327,8 +327,10 @@ def test_rename_refuses_duplicate_database_before_moving_files(cabinet, tmp_path
     write(cfg.databases_dir / "NES" / "NES.xml",
           b'<menu><game name="old"><description>Old</description></game>'
           b'<game name="old"><description>Other</description></game></menu>')
-    plan = edit.plan_rename(cfg, "NES", "old", "new")
     manifests = tmp_path / "manifests"
+    plan = edit.RenamePlan(edit.RenameOperation("NES", "old", "new"))
+    with pytest.raises(database.DuplicateGameNameError):
+        edit.plan_rename(cfg, "NES", "old", "new")
     with pytest.raises(database.DuplicateGameNameError):
         edit.apply_rename(plan, cfg, manifest_dir=manifests)
     assert (Path(cfg.roms_dir) / "NES" / "old.nes").read_bytes() == b"original"

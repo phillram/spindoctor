@@ -63,6 +63,16 @@ def test_all_systems_name_what_is_added_and_what_goes(cabinet):
     assert _menu(cabinet) == [*MENU[:3], ("Sega Genesis", {})]
 
 
+def test_all_systems_say_which_wheels_are_commented_out(cabinet):
+    menu = cabinet / "Main Menu" / "Main Menu.xml"
+    menu.write_text(menu.read_text(encoding="utf-8").replace('<game name="NES"/>', '<!-- <game name="NES"/> -->'),
+                    encoding="utf-8")
+    for args in (["--all"], ["--all", "--apply"]):
+        out = _run(*args)
+        assert "Left off, because they are commented out in the file: NES" in out and "New on" not in out
+    assert _menu(cabinet) == MENU[:3] and '<!-- <game name="NES"/> -->' in menu.read_text(encoding="utf-8")
+
+
 def test_a_staged_menu_starts_from_the_live_one(cabinet, tmp_path):
     _run("--all", "--output-dir", str(tmp_path / "stage"), "--apply")
     assert _menu(tmp_path / "stage" / "Databases") == MENU

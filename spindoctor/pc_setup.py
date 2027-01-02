@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Callable, Iterable, Optional
 
 from .rl_rom_paths import _resolve_rom_path, _RomLookup
 from .rocketlauncher import _read_rl_ini, _win_safe_stem
@@ -80,6 +80,27 @@ class PcSetup:
         the place of the program set for it in the wheel's shared INI."""
         return (self.module is not None and self.keeps(game)
                 and not (self.module.parent / self.system / f"{_win_safe_stem(game)}.ini").exists())
+
+    def found_by_name(self, game: str) -> Optional[Path]:
+        """The file RocketLauncher needs under *game*'s name before it starts
+        PCLauncher, or None: most PC wheels have it look for the game's INI, or for nothing."""
+        src = self.look.source(self.system) if self.look else None
+        if src is None or not src.exts or self.look.skips_rom_check(self.system):
+            return None
+        hit = self.look.find(src, [game])
+        return None if hit is None or self.look.modules_dir() in hit.parents else hit
+
+    def names_path(self, game: str, name: str) -> bool:
+        """True when *game*'s own settings lead through a file or folder called *name*:
+        its program is in there, so that name can't change."""
+        if self.module is None:
+            return False
+        folder = self.module.parent
+        sections = list(_read_rl_ini(folder / self.system / f"{_win_safe_stem(game)}.ini").values())
+        sections += [_read_rl_ini(folder / f"{stem}.ini").get(game.lower(), {})
+                     for stem in (self.system, "PCLauncher")]
+        paths = (re.split(r'[\\/"|]+', value.lower()) for keys in sections for value in keys.values())
+        return any(len(parts) > 1 and name.lower() in parts for parts in paths)
 
     def in_use(self, found: dict[str, Path], games: Iterable[str]) -> dict[str, str]:
         """``{title: game}`` for the *found* titles that are no new games: a working

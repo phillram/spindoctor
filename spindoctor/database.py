@@ -322,8 +322,9 @@ class HyperspinDatabase:
         if self._duplicate_names:
             names = ", ".join(repr(n) for n in sorted(self._duplicate_names))
             raise DuplicateGameNameError(
-                f"Duplicate game name {names} in {self.xml_path}; "
-                "resolve duplicate entries before editing this database"
+                f"Duplicate game name {names} in {self.xml_path}: SpinDoctor can't tell "
+                "which entry to change, so nothing was changed. Delete the extra <game> "
+                "entry in a text editor, then try again."
             )
 
     def get(self, name: str) -> Optional[GameEntry]:
@@ -363,6 +364,24 @@ class HyperspinDatabase:
                         attrs[key] = ""
                 game = replace(game, extra_attrs=attrs)
         self.upsert_game(game)
+
+    def rename_game(self, name: str, game: GameEntry) -> None:
+        """Put *game*, *name*'s entry under another name, in its place in the list.
+
+        A letter-jump marker stays with it while its first character does;
+        otherwise it passes on as in :meth:`remove_game` and :meth:`upsert_copy`.
+        """
+        self._ensure_loaded()
+        was = self._games[name]
+        order = [game.name if n == name else n for n in self._games]
+        if is_letter_stop(was) and letter_stop_char(was) != letter_stop_char(game):
+            self._pass_letter_stop(was)
+        del self._games[name]
+        self.upsert_copy(game, was=was if is_letter_stop(was) else None)
+        self._games = {n: self._games[n] for n in order}
+        # The same XML element under the new name, so a save leaves it where it is.
+        self._game_elements = {
+            (game.name if n == name else n): el for n, el in self._game_elements.items()}
 
     def remove_game(self, name: str) -> bool:
         """Remove *name*'s entry; True when it was there.

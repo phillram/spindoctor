@@ -145,3 +145,52 @@ def test_an_existing_pc_system_can_still_be_scanned(cabinet):
     _set_default_emulator(cabinet, "PC Games", "PCLauncher")
     result = _run("--no-interactive")
     assert result.exit_code == 0, result.output
+
+
+@pytest.mark.parametrize("system, files, override", [
+    ("Sega Saturn", ["Nights.cue"], {}),
+    ("Sega Saturn", ["Nights/Nights.cue", "Tools/patcher.exe"], {}),
+    ("Puzzle Cartridges", ["Blocks.zip"], {}),
+    ("Puzzle Cartridges", ["Blocks.zip", "Hex.zip", "Hex/hex.exe"], {}),
+    ("Puzzle Cartridges", [], {"emulator": "RetroArch"}),
+    ("Puzzle Cartridges", [], {"rom_extensions": [".sfc"]}),
+])
+def test_a_rom_system_rocketlauncher_does_not_know_stays_one(cabinet, system, files, override):
+    for name in files:
+        path = cabinet["roms"] / system / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    database = cabinet["hs"] / "Databases" / system / f"{system}.xml"
+    database.parent.mkdir()
+    database.write_text('<menu><game name="Blocks"/><game name="Hex"/></menu>', encoding="utf-8")
+    cfg = config_mod.load_config()
+    cfg.system_overrides = {system: override} if override else {}
+    config_mod.save_config(cfg)
+
+    result = CliRunner().invoke(cli, ["add-pc-system", system, "--no-interactive", "--apply"])
+
+    assert result.exit_code == 1
+    assert f"{system} isn't a PC system" in result.output
+    assert config_mod.load_config().system_overrides == cfg.system_overrides
+    assert database.read_text(encoding="utf-8").count("<game") == 2
+
+
+@pytest.mark.parametrize("files, launcher", [
+    (["roms/Hades.zip", "roms/Hades/Hades.exe"], ""),
+    (["roms/Celeste/Celeste.zip", "roms/Celeste/bin/game.exe", "roms/Doom.iso", "roms/Doom.lnk"], ""),
+    # PCLauncher starts its games already.
+    (["roms/Celeste.zip", "roms/Tools/tool.exe"], "Indie Games/Celeste.ini"),
+    (["roms/Celeste.zip"], "Indie Games.ini"),
+])
+def test_archives_beside_installed_games_do_not_make_a_rom_system(cabinet, files, launcher):
+    database = cabinet["hs"] / "Databases" / "Indie Games" / "Indie Games.xml"
+    database.parent.mkdir()
+    database.write_text('<menu><game name="Celeste"/><game name="Doom"/></menu>', encoding="utf-8")
+    for name in [*files, *([launcher] if launcher else [])]:
+        path = (cabinet["roms"] / "Indie Games" / name[5:] if name.startswith("roms/")
+                else cabinet["rl"] / "Modules" / "PCLauncher" / name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    args = ["add-pc-system", "Indie Games", "--no-interactive", "--no-system-media", "--no-game-media"]
+    result = CliRunner().invoke(cli, args, catch_exceptions=False)
+    assert result.exit_code == 0, result.output

@@ -72,7 +72,8 @@ Reports and caches may be created.
 ### Systems
 
 Reorder, sort, hide/show, add or remove main-menu systems; bootstrap console/PC
-systems and set overrides. **Where wheels start** sets first, last or random
+systems and set overrides. Blank a field and press **Save override** to remove that
+override. **Where wheels start** sets first, last or random
 game for selected/all wheels. Close HyperSpin before writing those settings.
 
 ![Systems](screenshots/03-systems.png)
@@ -82,7 +83,10 @@ game for selected/all wheels. Close HyperSpin before writing those settings.
 ### Games
 
 Reorder/remove database entries, rename/clone games, scan new PC installations
-(PC systems only) and fix a PCLauncher's executable.
+(PC systems only) and fix a PCLauncher's executable. Picking a game in the table also
+picks it for **Rename game** and **Apply fix**. **Scan and add new games** removes no
+game: [Managing PC games](workflows.md#managing-pc-games) and
+[Renaming a game](workflows.md#renaming-a-game) say what each changes.
 
 ![Games](screenshots/04-games.png)
 

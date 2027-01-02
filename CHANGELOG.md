@@ -61,6 +61,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **New backups no longer repeat your scraper passwords in `manifest.json`.** The copied `Settings` folder still has them, because a restore needs them.
 - **Scan no longer keeps a backup from another folder selected.**
 - **The free-space check counts linked folders.**
+- **Saving an override no longer copies one system's values to another.** The form kept the last system's values when you picked another one. It now loads the system you pick, and a blanked field removes that override, also with `config system set`.
+- **Adding a system keeps the rest of your Main Menu.** `add-system` and `add-pc-system` dropped the header, comments, makers, years, and hidden state, and added "mame" beside "MAME". All of it stays now, with a backup.
+- **Comments in the Main Menu stay until you move wheels.** Hiding, adding, or saving anything removed them all, and with them the wheels you had commented out. Only a new order removes them now, and the preview and Save order's question say so.
+- **Updating the whole Main Menu keeps Search, and leaves out wheels you commented out.** `generate-config --all` took entries with `exe="true"` off the menu, and put commented-out wheels back on it.
+- **Your own wheel artwork is never replaced.** `mainmenu add` overwrote pictures, music, videos, and themes of the SpinDoctor wheels. It now adds only what is missing.
+- **Build sort wheels asks before it moves ROM files.** With Restructure and Apply changes on, it moved them at once.
+- **`add-pc-system` refuses a system that holds ROMs or is set up for them.** It saved PC settings over it, so its games were no longer found.
+- **A renamed PC game still starts.** Rename also renamed its install folder, which its launch settings point to. The folder now keeps its name.
+- **A renamed game keeps its place, favorites, and play statistics.** It moved to the end of the wheel and lost both, with its `Games.ini` and module settings, genre lists, fades, and bezels. All of these follow now, and undo brings them back.
+- **Rename finds ROMs in subfolders, and says when it couldn't rename one.** It reported "complete" with the ROM untouched. Saves in the game's own folder get the new name too, and other files there with the game's name are listed. It also names the other wheels that use the same ROM, and if it stops halfway, it prints the command that puts everything back.
+- **Overwrite keeps your PCLauncher settings.** "Scan and add new games" with Overwrite, and `--overwrite-pclauncher`, wrote the whole INI again with no backup. Only the program and its folder change now, after a backup. A game that Steam or a web address starts is left alone.
+- **Scan and add new games no longer removes games.** It took games off the wheel whose program was gone. They are listed and stay; `add-pc-system --remove-missing` removes them.
+- **Removing a PCLauncher INI makes a backup first.** The checkbox also stayed ticked for the next game.
+- **Apply fix adds a missing program line and refuses a program that isn't there.** It said "already correct", or saved a wrong path, with no backup.
+- **Rename and Apply fix act on the game you highlighted.** They could act on another one.
+- **Duplicate names, and names that differ only in capitals, get a clear message.** Save order ended in a Python error, and a rename could take another game's name.
 - **`update-db --all --remove-orphans` no longer empties the Main Menu.** It took the Main Menu for a game list, and as wheels have no ROM files it removed every entry. `--all` now leaves the Main Menu out, and `--system "Main Menu"` is refused. If it happened to you, restore the `.bak` file beside `Main Menu.xml`.
 - **`migrate --undo` keeps a copy that may be the only one.** Undoing a `--keep-source` migration deleted the copy without looking at the originals, even after they had been deleted by hand. It now keeps the copy, says why and ends with an error when an original is gone, or when the copy has files that the original lacks or that differ.
 - **`self-doctor --fix` deletes only SpinDoctor's own leftover temp files.** It deleted every `.tmp` file older than five minutes in the folders it checked and, with no scratch folder set, in the folder it was run from. With no HyperSpin folder set, it also took old `.part` files from a `Media` folder there.

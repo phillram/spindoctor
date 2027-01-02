@@ -263,17 +263,22 @@ spindoctor pc-set "PC Games" "Sample Game" --set "ExitMethod=Process Close Appli
 spindoctor game remove --system "PC Games" "Sample Game" --remove-pclauncher
 ```
 
-`add-pc-system` adds games found in new folders and removes those whose program
-is gone. It keeps every game RocketLauncher can already start: source port mods,
+`add-pc-system` adds games found in new folders. It lists the games whose program
+is gone and leaves them on the wheel; `--remove-missing` takes them off and deletes
+their launcher INIs, after a backup. It never counts a game as gone that
+RocketLauncher can start: source port mods,
 games set up in the wheel's shared `Modules\PCLauncher\<System>.ini`, Steam and
 Origin games, links (`steam://…`, `com.epicgames.launcher://…`, `shell:…`), and
 programs given relative to the RocketLauncher folder or to the game's
 `WorkingFolder`. Check the program it picked for each new game in the preview;
-`pc-fix-exe` changes it.
-`pc-rename` regenerates launcher INIs only, not wheel XML. With
-`--overwrite-pclauncher` it also rewrites those whose program is gone.
+`pc-fix-exe` changes it. It refuses a system that holds ROMs or is set up for them.
+`pc-rename` writes launcher INIs only, not wheel XML. With
+`--overwrite-pclauncher` it also corrects those whose program is gone.
 `doctor` (PC games) judges them the same way.
-Removing a wheel entry does not uninstall/delete the game.
+In an INI that is there already, `--overwrite-pclauncher` (both commands) and
+`pc-fix-exe` change only `Application` and `WorkingFolder`, after a backup.
+Removing a wheel entry does not uninstall/delete the game. `--remove-pclauncher`
+also deletes its launcher INI, after a backup.
 `pc-set` changes single PCLauncher keys (`Parameters`, `ExitMethod`,
 `AppWaitExe`, `FadeTitle` …) in a game's section and leaves the rest of its
 INI as it is.
@@ -305,6 +310,44 @@ saves its settings: set them in its settings file
 
 Old games that need Windows' compatibility settings, vertical games that turn the
 screen, and N64 ports: [PC games](pc-games.md).
+
+## Renaming a game
+
+```text
+spindoctor rename --system NES --game "Old Name" --to "New Name"
+spindoctor rename --system NES --game "Old Name" --to "New Name" --apply
+spindoctor rename --undo <manifest>
+```
+
+The game keeps its place in the wheel. These take the new name with it, and get
+the old one back with `--undo`:
+
+- its ROM, also in a subfolder or in a folder named after the game, and the disc
+  sheets and playlists that name it. When the ROM can't be renamed, the command says
+  why and ends with an error. In a folder of its own, a game's data files, such as
+  those of a ScummVM or Daphne game, keep the names the game looks for;
+- its HyperSpin media, and its RocketLauncher fade and bezel folders;
+- its favorites, play statistics, and genre and sort lists. Close RocketLauncher first
+  when the game has statistics, and rebuild Favorites, Recently Played, and Most
+  Played afterward;
+- its section in `Games.ini` and its module settings: its own INI, and its section in
+  the wheel's or the module's INI.
+
+Settings, a fade, or a bezel that the new name has already stay as they are, and so do
+the game's own beside them. When another wheel uses the same ROM, the preview names
+that wheel: rename the game there too. `--undo` leaves module settings that you
+changed after the rename, and says so. If a rename stops halfway, it prints the
+`--undo` command that puts everything back.
+
+A PC game's install folder keeps its name, because its PCLauncher settings start the
+game from there. Key profiles and RocketLauncher's other media (guides, manuals,
+MultiGame) keep the old name: rename those yourself.
+
+MAME finds a game by the name of its zip file, so it won't start one under another
+name. To change only the title the wheel shows, edit its description instead.
+
+Two names that differ only in capitals are the same name to HyperSpin and Windows:
+`rename` refuses another game's name, and can correct the capitals of the game's own.
 
 ## Launch tests
 

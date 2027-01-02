@@ -1262,7 +1262,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor clone --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --to \"Orbit Runner (USA) II\" --apply"
+      "run": "spindoctor clone --system \"Nintendo Entertainment System\" --game \"Pixel Rally (Europe)\" --to \"Orbit Runner (USA) II\" --apply"
      }
     ],
     "filled": [
@@ -1298,7 +1298,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor rename --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --to \"Orbit Runner (USA) II\" --apply"
+      "run": "spindoctor rename --system \"Nintendo Entertainment System\" --game \"Pixel Rally (Europe)\" --to \"Orbit Runner (USA) II\" --apply"
      }
     ],
     "filled": [
@@ -4193,11 +4193,11 @@
   "Systems / Per-system overrides / Save override": {
    "apply": {
     "outcome": "validation",
-    "validation": "Nothing to save — fill in at least one field first (only the keys you provide get written)."
+    "validation": "Nothing to save: no field was changed."
    },
    "dry": {
     "outcome": "validation",
-    "validation": "Nothing to save — fill in at least one field first (only the keys you provide get written)."
+    "validation": "Nothing to save: no field was changed."
    }
   },
   "Systems / Per-system overrides / Save override [filled]": {

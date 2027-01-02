@@ -3,8 +3,10 @@ from __future__ import annotations
 
 
 import pytest
+from click.testing import CliRunner
 
-from spindoctor.config import Config, get_rom_extensions, save_config
+from spindoctor.cli import cli
+from spindoctor.config import Config, get_rom_extensions, load_config, save_config
 from spindoctor.organize import required_layout
 from spindoctor.rocketlauncher import guess_emulator
 from spindoctor.scraper import ScreenScraperClient
@@ -69,3 +71,23 @@ def test_save_config_invalidates_override_cache(isolated_config):
     # Now save overrides — the cache must drop, so the next lookup sees them.
     _save_overrides({"New Console": {"emulator": "CustomEmu"}})
     assert guess_emulator("New Console") == "CustomEmu"
+
+
+def test_a_blank_value_removes_only_that_override(isolated_config):
+    _save_overrides({"Sony Playstation 7": {
+        "screenscraper_id": 999, "layout": "flat", "emulator": "RPCS7", "rom_path": "J:/Games/PS7",
+        "rom_extensions": [".ps7"], "launchbox_platform": "Sony PS7", "lightgun": True,
+    }})
+    blank = ["--screenscraper-id", "", "--layout", "", "--rom-path", "", "--rom-extensions", "",
+             "--launchbox-platform", ""]
+    result = CliRunner().invoke(cli, ["config", "system", "set", "Sony Playstation 7", *blank])
+    assert result.exit_code == 0, result.output
+    assert load_config().system_overrides == {"Sony Playstation 7": {"emulator": "RPCS7", "lightgun": True}}
+    assert "it was J:/Games/PS7" in result.output
+
+
+def test_removing_the_last_override_removes_the_system(isolated_config):
+    _save_overrides({"Sony Playstation 7": {"emulator": "RPCS7"}})
+    args = ["config", "system", "set", "Sony Playstation 7", "--emulator", ""]
+    assert CliRunner().invoke(cli, args).exit_code == 0
+    assert load_config().system_overrides == {}

@@ -7911,6 +7911,7 @@ class _SpinDoctorGUI:
         gwm_vsb.grid(row=0, column=1, sticky="ns")
         self._gwm_tree.bind("<Alt-Up>",   lambda e: self._gwm_move_up())
         self._gwm_tree.bind("<Alt-Down>", lambda e: self._gwm_move_down())
+        self._gwm_tree.bind("<<TreeviewSelect>>", lambda e: self._gwm_pick_game(), add=True)
 
         # Same toolbar layout as Systems → Main menu order: row edits,
         # then row actions on the left; Save order alone on the right.
@@ -7948,7 +7949,7 @@ class _SpinDoctorGUI:
 
         self._help_text(
             rc_lf,
-            text="Rename moves the ROM, database entry and media, with an undo manifest. Clone copies them under a new name.",
+            text="Rename moves the ROM, database entry and media, and carries favorites and play statistics, with an undo manifest. Clone copies them under a new name.",
         ).pack(fill="x", padx=6, pady=(4, 2))
 
         rc_row = self.ttk.Frame(rc_lf)
@@ -7960,6 +7961,8 @@ class _SpinDoctorGUI:
             state="readonly", width=34,
         )
         self._rename_game_combo.pack(side="left", padx=6)
+        self._rename_game_combo.bind("<<ComboboxSelected>>", lambda _e: self._gwm_highlight(
+            lambda name: name == self._rename_game_var.get()))
         self.ttk.Button(
             rc_row, text="↻", width=3,
             command=self._refresh_rename_games,
@@ -7991,12 +7994,12 @@ class _SpinDoctorGUI:
 
         self._help_text(
             pc_lf,
-            text="For PC systems only: scan install folders and add missing games and PCLauncher INIs. For ROM-based systems, use Metadata & Media > Sync DB to ROMs.",
+            text="For PC systems only: scan install folders and add missing games and PCLauncher INIs. No game is removed. For ROM-based systems, use Metadata & Media > Sync DB to ROMs.",
         ).pack(fill="x", padx=6, pady=(4, 2))
 
         self._responsive_label(
             pc_lf,
-            text="Overwrite replaces all existing PCLauncher INIs. Leave it off to add missing entries only.",
+            text="Overwrite replaces the program in all existing PCLauncher INIs, after a backup. Their other settings stay. Leave it off to add missing entries only.",
         ).pack(fill="x", padx=6, pady=(4, 0))
         self._pc_overwrite_var = self.tk.BooleanVar(value=False)
         self.ttk.Checkbutton(
@@ -8035,6 +8038,9 @@ class _SpinDoctorGUI:
         self._fixexe_game_combo.bind(
             "<<ComboboxSelected>>", lambda _e: self._fixexe_load_candidates(),
         )
+        self._fixexe_game_combo.bind("<<ComboboxSelected>>", lambda _e: self._gwm_highlight(
+            lambda name: self._folder_name(name) == self._fixexe_game_var.get().replace(
+                _NOT_IN_WHEEL_SUFFIX, "").lower()), add=True)
         self.ttk.Button(
             fixexe_game_row, text="↻", width=3,
             command=self._refresh_fixexe_games,
@@ -8253,8 +8259,7 @@ class _SpinDoctorGUI:
         :func:`spindoctor.mainmenu.save_main_menu`.
 
         Single canonical writer (the one the CLI uses) handles backup,
-        XML declaration, comment stripping (interleaved comments would
-        orphan when games reorder), and the legacy
+        XML declaration, comments (kept until wheels move), and the legacy
         ``enabled``-attribute self-heal in
         :func:`spindoctor.database._update_game_element`. The GUI just
         composes the desired :class:`MainMenu` state and hands it off.
@@ -8269,6 +8274,31 @@ class _SpinDoctorGUI:
         if not self._mm_data:
             self._flash_validation("No systems loaded.")
             return
+        # Snapshot the table data BEFORE leaving the main thread — Tk
+        # vars can't be touched from a worker.
+        data_snapshot = [dict(entry) for entry in self._mm_data]
+
+        from . import mainmenu as _mm_mod
+
+        def as_in_table():
+            """The menu in the order of the table, and the systems that aren't in it."""
+            # Load fresh: each entry keeps its metadata, and a system added
+            # since the table was loaded stays on the menu, at the end.
+            menu = _mm_mod.load_main_menu(load_config())
+            enabled = {row["system"]: (row.get("enabled") or "Yes").strip() or "Yes" for row in data_snapshot}
+            for entry in menu.entries:
+                entry.enabled = enabled.get(entry.system, entry.enabled)
+            listed = {entry.system.strip().lower() for entry in menu.entries}
+            order: dict[str, str] = {}
+            for name in enabled:
+                if name.strip().lower() in listed:
+                    order.setdefault(name.strip().lower(), name)
+            return menu, _mm_mod.set_order(menu, list(order.values()), rest_at_end=True)
+
+        try:
+            comments_go = _mm_mod.drops_comments(as_in_table()[0])
+        except (OSError, ValueError):
+            comments_go = False   # the save itself says what is wrong
         if not self._global_apply_var.get():
             self._set_status(
                 f"[DRY RUN] Would save the Main Menu order ({len(self._mm_data)} systems). "
@@ -8281,6 +8311,7 @@ class _SpinDoctorGUI:
                     f"  {i:>4}  {row['system']}{' (hidden)' if row['enabled'].strip().lower() == 'no' else ''}\n"
                     for i, row in enumerate(self._mm_data, start=1)
                 )
+                + ("  Wheels move, so the comments in the file would be removed.\n" if comments_go else "")
                 + "  Nothing written: Apply changes is off.\n"
             )
             return
@@ -8291,12 +8322,11 @@ class _SpinDoctorGUI:
         if not self.messagebox.askyesno(
             "Save Main Menu order",
             f"This will overwrite {xml_path.name} with the current table order "
-            "and visibility settings.\n\nContinue?",
+            "and visibility settings.\n\n"
+            + ("Wheels move, so the comments in the file will be removed.\n\n" if comments_go else "")
+            + "Continue?",
         ):
             return
-        # Snapshot the table data BEFORE leaving the main thread — Tk
-        # vars can't be touched from a worker.
-        data_snapshot = [dict(entry) for entry in self._mm_data]
         self._set_status(f"Saving {xml_path.name}")
 
         record = _RunRecord(
@@ -8309,21 +8339,8 @@ class _SpinDoctorGUI:
         self._refresh_logs_tab()
 
         def _worker():
-            from . import mainmenu as _mm_mod
-            cfg = load_config()
-            # Load fresh: each entry keeps its metadata, and a system added
-            # since the table was loaded stays on the menu, at the end.
-            menu = _mm_mod.load_main_menu(cfg)
-            enabled = {row["system"]: (row.get("enabled") or "Yes").strip() or "Yes" for row in data_snapshot}
-            for entry in menu.entries:
-                entry.enabled = enabled.get(entry.system, entry.enabled)
-            listed = {entry.system.strip().lower() for entry in menu.entries}
-            order: dict[str, str] = {}
-            for name in enabled:
-                if name.strip().lower() in listed:
-                    order.setdefault(name.strip().lower(), name)
-            late = _mm_mod.set_order(menu, list(order.values()), rest_at_end=True)
-            saved_to = _mm_mod.save_main_menu(menu, cfg)
+            menu, late = as_in_table()
+            saved_to = _mm_mod.save_main_menu(menu, load_config())
             return saved_to, late, [{"system": e.system, "enabled": e.enabled or "Yes"} for e in menu.entries]
 
         def failed(exc):
@@ -10527,6 +10544,7 @@ class _SpinDoctorGUI:
             self._fixexe_game_var.set(games[0] if games else "")
             if games:
                 self._fixexe_load_candidates()
+            self._gwm_pick_game()
 
         self._fixexe_look(lambda: self._scan_fixexe_games(system), show)
 
@@ -11541,6 +11559,9 @@ class _SpinDoctorGUI:
         self._ovr_layout_var = self.tk.StringVar()
         self._ovr_emulator_var = self.tk.StringVar()
         self._ovr_rom_path_var = self.tk.StringVar()
+        # The system the form was filled for, and what it was filled with.
+        self._ovr_loaded: "tuple[str, dict[str, str]]" = ("", {})
+        self._ovr_system_var.trace_add("write", lambda *_a: self._on_ovr_system_change())
 
         rows: list[tuple[str, "tk_mod.StringVar", str]] = [  # noqa: F821
             ("ScreenScraper ID (int)",   self._ovr_ss_id_var,    ""),
@@ -11782,23 +11803,61 @@ class _SpinDoctorGUI:
             args.append("--apply")
         self._run_cli("spindoctor", args, on_complete=lambda _rc: self._ws_refresh())
 
+    def _ovr_fields(self) -> "dict[str, tk_mod.StringVar]":  # noqa: F821
+        """Each ``config system set`` option the override form fills in."""
+        return {
+            "--screenscraper-id": self._ovr_ss_id_var,
+            "--thegamesdb-id": self._ovr_tgdb_id_var,
+            "--rom-extensions": self._ovr_exts_var,
+            "--layout": self._ovr_layout_var,
+            "--emulator": self._ovr_emulator_var,
+            "--rom-path": self._ovr_rom_path_var,
+        }
+
+    def _ovr_values(self) -> "dict[str, str]":
+        return {option: var.get().strip() for option, var in self._ovr_fields().items()}
+
+    def _ovr_edited(self) -> "dict[str, str]":
+        """The form's values that differ from what it was filled with."""
+        _system, filled = self._ovr_loaded
+        return {option: value for option, value in self._ovr_values().items()
+                if value != filled.get(option, "")}
+
+    def _on_ovr_system_change(self) -> None:
+        """Fill the form for the newly picked system, so Save can't write another system's values to it."""
+        sys_ = self._ovr_system_var.get().strip()
+        if sys_.endswith(_NOT_IN_WHEEL_SUFFIX):
+            sys_ = sys_[:-len(_NOT_IN_WHEEL_SUFFIX)]
+        previous = self._ovr_loaded[0]
+        if not sys_ or sys_ == previous:
+            return
+        dropped = bool(self._ovr_edited())
+        self._load_system_override()
+        if dropped:
+            of = f" for {previous}" if previous else ""
+            self._flash_status(
+                f"The override form now shows {sys_}. Your unsaved changes{of} were dropped.",
+                revert_after_ms=15000,
+            )
+
     def _load_system_override(self) -> None:
         """Populate the override form from the saved overrides for
         the currently-picked system."""
         sys_ = self._ovr_system_var.get().strip()
+        if sys_.endswith(_NOT_IN_WHEEL_SUFFIX):
+            sys_ = sys_[:-len(_NOT_IN_WHEEL_SUFFIX)]
         if not sys_:
             self._flash_validation("Choose a system from the dropdown first.")
             return
         try:
             from .config import get_system_overrides, reset_override_cache
             reset_override_cache()  # force re-read from disk
-            overrides = get_system_overrides()
+            current = get_system_overrides().get(sys_, {})
         except Exception as exc:  # noqa: BLE001
             self._report_action_error(
                 "override load", "Could not load overrides", str(exc),
             )
-            return
-        current = overrides.get(sys_, {})
+            current = {}
         # Numeric IDs render as strings in the entry; blank if absent.
         ss = current.get("screenscraper_id")
         self._ovr_ss_id_var.set("" if ss is None else str(ss))
@@ -11813,6 +11872,7 @@ class _SpinDoctorGUI:
         self._ovr_layout_var.set(current.get("layout") or "")
         self._ovr_emulator_var.set(current.get("emulator") or "")
         self._ovr_rom_path_var.set(current.get("rom_path") or "")
+        self._ovr_loaded = (sys_, self._ovr_values())
         if not current:
             self._set_status(
                 f"No override saved for '{sys_}' yet — fill the form "
@@ -11820,65 +11880,48 @@ class _SpinDoctorGUI:
             )
 
     def _clear_system_override_form(self) -> None:
-        for var in (
-            self._ovr_ss_id_var, self._ovr_tgdb_id_var,
-            self._ovr_exts_var, self._ovr_layout_var,
-            self._ovr_emulator_var, self._ovr_rom_path_var,
-        ):
+        for var in self._ovr_fields().values():
             var.set("")
+        if self._ovr_edited():
+            self._flash_status(
+                f"Form cleared. Save override now removes the values saved for {self._ovr_loaded[0]}.")
 
     def _save_system_override(self) -> None:
         """Build a `config system set` argv from the form and run it.
 
-        Only fields the user filled in get forwarded — empty entries
-        leave the corresponding CLI flag off, which (per the CLI's
-        own semantics) means "don't touch that key".
+        Only the fields that differ from what the form was filled with are
+        sent: one left alone may have been changed by a command since. A
+        field that was blanked is sent blank, which removes that override.
         """
         sys_ = self._ovr_system_var.get().strip()
         if not sys_:
             self._flash_validation("Choose a system from the dropdown first.")
             return
-        args = ["config", "system", "set", sys_]
-        ss = self._ovr_ss_id_var.get().strip()
-        if ss:
-            try:
-                int(ss)
-            except ValueError:
-                self._flash_validation(
-                    f"Invalid ScreenScraper ID — must be an integer; got {ss!r}."
-                )
-                return
-            args += ["--screenscraper-id", ss]
-        tg = self._ovr_tgdb_id_var.get().strip()
-        if tg:
-            try:
-                int(tg)
-            except ValueError:
-                self._flash_validation(
-                    f"Invalid TheGamesDB ID — must be an integer; got {tg!r}."
-                )
-                return
-            args += ["--thegamesdb-id", tg]
-        exts = self._ovr_exts_var.get().strip()
-        if exts:
-            args += ["--rom-extensions", exts]
-        layout = self._ovr_layout_var.get().strip()
-        if layout:
-            args += ["--layout", layout]
-        emu = self._ovr_emulator_var.get().strip()
-        if emu:
-            args += ["--emulator", emu]
-        rom_path = self._ovr_rom_path_var.get().strip()
-        if rom_path:
-            args += ["--rom-path", rom_path]
-        # No field provided beyond the system name? Bail with a hint.
-        if len(args) == 4:
-            self._flash_validation(
-                "Nothing to save — fill in at least one field first "
-                "(only the keys you provide get written)."
-            )
+        edited = self._ovr_edited()
+        for option, name in (("--screenscraper-id", "ScreenScraper"), ("--thegamesdb-id", "TheGamesDB")):
+            value = edited.get(option)
+            if value:
+                try:
+                    int(value)
+                except ValueError:
+                    self._flash_validation(
+                        f"Invalid {name} ID — must be an integer; got {value!r}."
+                    )
+                    return
+        if not edited:
+            self._flash_validation("Nothing to save: no field was changed.")
             return
-        self._run_cli("spindoctor", args)
+        saved = self._ovr_values()
+
+        def _on_saved(rc: int) -> None:
+            if rc == 0 and self._ovr_loaded[0] == sys_:
+                self._ovr_loaded = (sys_, saved)
+
+        self._run_cli(
+            "spindoctor",
+            ["config", "system", "set", sys_, *(part for pair in edited.items() for part in pair)],
+            on_complete=_on_saved,
+        )
 
     def _run_organize(self) -> None:
         sys_ = self._organize_system_var.get().strip()
@@ -11895,6 +11938,13 @@ class _SpinDoctorGUI:
         # Sort wheels wait for Apply changes too: they used to be written with
         # it off, under a banner saying that nothing was written.
         if self._global_apply_var.get():
+            if self._organize_restructure_var.get() and not self.messagebox.askyesno(
+                "Move ROM files?",
+                f"Restructure is ticked: it moves the ROM files of '{sys_}' into folders of "
+                "their own. Undo latest restructure moves them back.\n\n"
+                "To only build the sort wheels, choose No and untick Restructure.",
+            ):
+                return
             args.append("--apply")
         self._run_cli("spindoctor", args)
 
@@ -12025,6 +12075,38 @@ class _SpinDoctorGUI:
                 i, entry["name"], entry["description"],
             ))
 
+    def _gwm_pick_game(self) -> None:
+        """Have Rename and Fix act on the game highlighted in the table."""
+        if getattr(self, "_gwm_tree", None) is None or self._gwm_loaded_system != self._gwm_system_var.get().strip():
+            return
+        idx = self._gwm_selected_index()
+        if not 0 <= idx < len(self._gwm_data):
+            return
+        name = self._gwm_data[idx]["name"]
+        self._rename_game_var.set(name)
+        folder = self._fixexe_folder_of(name)
+        # Empty, the folders are still being read, or the system has none.
+        if self._fixexe_game_var.get() not in ("", folder):
+            self._fixexe_game_var.set(folder)
+            self._fixexe_load_candidates()
+
+    def _fixexe_folder_of(self, name: str) -> str:
+        """The game folder in the Fix box for *name*, or *name* when it has none."""
+        folders = (str(label).replace(_NOT_IN_WHEEL_SUFFIX, "") for label in self._fixexe_game_combo["values"])
+        return next((folder for folder in folders if folder.lower() == self._folder_name(name)), name)
+
+    @staticmethod
+    def _folder_name(name: str) -> str:
+        """*name* in lower case without what Windows refuses: "Example: Two" is in "Example Two"."""
+        return "".join(ch for ch in name if ch not in '<>:"/\\|?*').strip().lower()
+
+    def _gwm_highlight(self, picked) -> None:
+        """Highlight the game *picked* in a box below, so the table never shows another."""
+        row = next((str(i) for i, entry in enumerate(self._gwm_data, 1) if picked(entry["name"])), None)
+        self._gwm_tree.selection_set((row,) if row else ())
+        if row:
+            self._gwm_tree.see(row)
+
     def _gwm_selected_index(self) -> int:
         sel = self._gwm_tree.selection()
         if not sel:
@@ -12092,7 +12174,7 @@ class _SpinDoctorGUI:
             return
 
         ini_note = (
-            "\n\nThe matching PCLauncher INI will also be deleted."
+            "\n\nThe matching PCLauncher INI will also be deleted, after a backup."
             if rm_pc else
             "\n\nThe ROM and media files are NOT deleted — only the XML entry."
         )
@@ -12107,6 +12189,8 @@ class _SpinDoctorGUI:
             args.append("--remove-pclauncher")
 
         def _on_done(rc: int) -> None:
+            if rm_pc:
+                self._gwm_remove_pclauncher_var.set(False)   # for this game, not the next one
             if rc != 0 or self._gwm_loaded_system != system:
                 return
             # Search by name in case the user reordered during the CLI run.
@@ -12195,6 +12279,7 @@ class _SpinDoctorGUI:
             self._rename_system_var.get().strip(),
             getattr(self, "_rename_game_combo", None), self._rename_game_var,
         )
+        self._gwm_pick_game()
 
     def _refresh_fav_games(self) -> None:
         self._fill_game_combo(

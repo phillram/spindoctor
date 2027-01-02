@@ -99,9 +99,10 @@ def test_generate_keeps_hidden_flags_of_kept_systems(tmp_path, cfg):
     entries = _entries(path)
     # Order kept, dropped systems gone, new ones last (unchanged behavior).
     assert [name for name, _ in entries] == [
-        "MAME", "Nintendo Game & Watch", "Nintendo 3DS", "Sega Genesis", "Atari 2600",
+        "MAME", "Nintendo Game & Watch", "Search", "Nintendo 3DS", "Sega Genesis", "Atari 2600",
     ]
     attrs = dict(entries)
+    assert attrs["Search"].get("exe") == "true"   # a program, so there is no folder to find for it
     assert attrs["Nintendo 3DS"].get("enabled") == "False"
     assert "enabled" not in attrs["Atari 2600"]
 
@@ -143,3 +144,43 @@ def test_read_entries_and_systems(tmp_path):
 
 def test_read_entries_of_a_missing_file(tmp_path):
     assert _read_main_menu_entries(tmp_path / "nope.xml") == []
+
+
+# A menu made with a database tool and edited by hand.
+FULL_MENU = (
+    "<menu>\n"
+    "  <header>\n    <listname>Main Menu</listname>\n    <listversion>1.4</listversion>\n  </header>\n"
+    "  <!-- Arcade wheels -->\n"
+    '  <game name="mame">\n    <manufacturer>Various</manufacturer>\n    <year>1979</year>\n  </game>\n'
+    '  <!-- <game name="Atari 5200"/> -->\n'
+    '  <game name="KODI" enabled="False"/>\n'
+    "</menu>\n"
+)
+
+
+@pytest.mark.parametrize("write", [
+    lambda config: upsert_main_menu_system("Sega Saturn", config),
+    lambda config: generate_hs_main_menu(["MAME", "KODI", "Sega Saturn"], config),
+])
+def test_everything_else_in_the_menu_and_a_backup_are_kept(tmp_path, cfg, write):
+    path = _seed(tmp_path, FULL_MENU)
+    write(cfg)
+    assert path.read_text(encoding="utf-8") == FULL_MENU.replace(
+        "</menu>", '  <game name="Sega Saturn"/>\n</menu>')
+    backups = list(path.parent.glob("*.bak"))
+    assert [b.read_text(encoding="utf-8") for b in backups] == [FULL_MENU]
+
+
+def test_a_sync_leaves_a_commented_out_wheel_off_the_menu(tmp_path, cfg):
+    _seed(tmp_path, FULL_MENU)
+    path = generate_hs_main_menu(["MAME", "KODI", "atari 5200"], cfg)
+    assert path.read_text(encoding="utf-8") == FULL_MENU
+    # Adding it by name puts it back.
+    assert upsert_main_menu_system("Atari 5200", cfg)[1] is True
+
+
+def test_a_wheel_in_other_capitals_is_not_added_again(tmp_path, cfg):
+    path = _seed(tmp_path, FULL_MENU)
+    assert upsert_main_menu_system("MAME", cfg) == (path, False)
+    assert path.read_text(encoding="utf-8") == FULL_MENU
+    assert list(path.parent.glob("*.bak")) == []

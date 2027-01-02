@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import configparser
-import io
 import re
 import shutil
 import xml.etree.ElementTree as ET
@@ -10,9 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Callable, Collection, Optional
 
-from ._compat import et_indent
 from .config import Config, get_rom_extensions, get_system_overrides
-from .mainmenu import _main_menu_path
+from .mainmenu import _main_menu_path, add_system, load_main_menu, save_main_menu
 from . import video_box
 from ._bundled import copy_media, find_media, read_media
 from ._utils import atomic_write_bytes
@@ -1087,35 +1085,38 @@ _NAVIGATE_SOUND_ASSETS: dict[str, str] = {
 }
 
 
+# The formats a wheel's own file can have in each place (HyperSpin plays
+# <name>.flv before <name>.mp4, and shows a .swf for a picture, video or theme).
+_WHEEL_ART_FORMATS = (".png", ".swf")
+_PICTURE_FORMATS = (".png", ".jpg", ".jpeg", ".swf")
+_VIDEO_FORMATS = (".mp4", ".flv", ".swf", ".png", ".jpg")
+_SOUND_FORMATS = (".mp3", ".wav")
+_THEME_FORMATS = (".zip", ".swf")
+
+
 def _install_asset(
     src: Path,
     dest: Path,
     dry_run: bool,
-    overwrite: bool = False,
+    formats: Collection[str] = (),
 ) -> tuple[Optional[Path], str]:
     """Copy *src* to *dest*.  Shared by all bundled-asset installers.
 
-    *overwrite* controls what happens when *dest* already exists:
-
-    * ``False`` (default) — skip if present; returns ``"skipped"``.  Used by
-      ``rebuild --apply`` so user-placed files are never clobbered.
-    * ``True`` — always copy; returns ``"overwritten"`` when a file was
-      replaced, ``"installed"`` when the destination was absent.  Used by
-      ``mainmenu add`` where the user is explicitly requesting the full
-      bundled media set.
+    A file that is there stays, and ``(that file, "skipped")`` comes back:
+    *dest* itself, or its name with one of the other *formats* HyperSpin shows
+    in that place (a ``.flv`` beside the ``.mp4``, a ``.jpg`` background).
 
     Dry-run behavior: never writes; returns ``"dry_run"`` when the file
-    would be installed/overwritten, ``"skipped"`` when overwrite is off
-    and the file already exists.
+    would be installed.
     """
-    already_exists = dest.exists()
-    if already_exists and not overwrite:
-        return dest, "skipped"
+    for there in (dest, *(dest.with_name(dest.stem + ext) for ext in formats)):
+        if there.exists() or there.is_symlink():
+            return there, "skipped"
     if dry_run:
         return dest, "dry_run"
     dest.parent.mkdir(parents=True, exist_ok=True)
     copy_media(src, dest)
-    return dest, "overwritten" if already_exists else "installed"
+    return dest, "installed"
 
 
 def _resolve_asset(
@@ -1132,7 +1133,6 @@ def install_system_wheel_art(
     system_name: str,
     *,
     dry_run: bool = False,
-    overwrite: bool = False,
 ) -> tuple[Optional[Path], str]:
     """Copy the bundled Main Menu wheel art for *system_name* to HyperSpin.
 
@@ -1140,19 +1140,16 @@ def install_system_wheel_art(
 
         <hyperspin_dir>/Media/Main Menu/Images/Wheel/<system_name>.png
 
-    When *overwrite* is ``False`` (default, used by ``rebuild --apply``) the
-    file is only written if absent — user-placed images are never clobbered.
-    When *overwrite* is ``True`` (used by ``mainmenu add --apply``) the bundled
-    asset is always written so the wheel gets a fresh copy of every media file.
+    A picture that is there is never replaced.
 
     Returns ``(dest_path, status)`` where *status* ∈
-    ``{"installed", "overwritten", "skipped", "no_asset", "dry_run"}``.
+    ``{"installed", "skipped", "no_asset", "dry_run"}``.
     """
     src = _resolve_asset(_WHEEL_ART_ASSETS, system_name)
     if src is None:
         return None, "no_asset"
     dest = hyperspin_dir / "Media" / "Main Menu" / "Images" / "Wheel" / f"{system_name}.png"
-    return _install_asset(src, dest, dry_run, overwrite=overwrite)
+    return _install_asset(src, dest, dry_run, _WHEEL_ART_FORMATS)
 
 
 def _toolkit_art(hyperspin_dir: Path, system_name: str, helper) -> "tuple[Optional[Path], Path]":
@@ -1202,11 +1199,8 @@ def _toolkit_video(hyperspin_dir: Path, system_name: str, name: str, asset: str)
 def _install_toolkit_video(src: "Optional[Path]", dest: Path) -> "tuple[Optional[Path], str]":
     if src is None:
         return None, "no_asset"
-    # HyperSpin plays <name>.flv before <name>.mp4 and an .mp4 before a still,
-    # so any of them means the wheel has its own.
-    if any(dest.with_name(dest.stem + ext).exists() for ext in (".mp4", ".flv", ".png", ".jpg", ".swf")):
-        return dest, "skipped"
-    return _install_asset(src, dest, dry_run=False)
+    # A still or an .flv means the wheel has its own, too.
+    return _install_asset(src, dest, False, _VIDEO_FORMATS)
 
 
 def _remove_toolkit_video(src: "Optional[Path]", dest: Path, *, apply: bool) -> Optional[Path]:
@@ -1261,7 +1255,6 @@ def install_system_background(
     system_name: str,
     *,
     dry_run: bool = False,
-    overwrite: bool = False,
 ) -> tuple[Optional[Path], str]:
     """Copy the bundled background image for *system_name* to HyperSpin.
 
@@ -1273,11 +1266,10 @@ def install_system_background(
     regardless of which system is being displayed.  This is the same directory
     as the wheel art (``Images/Wheel/``) — all system-tile assets live here.
 
-    When *overwrite* is ``False`` (default) the file is skipped if present.
-    When *overwrite* is ``True`` (``mainmenu add``) it is always written.
+    One that is there is never replaced.
 
     Returns ``(dest_path, status)`` where *status* ∈
-    ``{"installed", "overwritten", "skipped", "no_asset", "dry_run"}``.
+    ``{"installed", "skipped", "no_asset", "dry_run"}``.
     """
     src = _resolve_asset(_BACKGROUND_ASSETS, system_name)
     if src is None:
@@ -1286,7 +1278,7 @@ def install_system_background(
         hyperspin_dir / "Media" / "Main Menu"
         / "Images" / "Backgrounds" / f"{system_name}.png"
     )
-    return _install_asset(src, dest, dry_run, overwrite=overwrite)
+    return _install_asset(src, dest, dry_run, _PICTURE_FORMATS)
 
 
 def install_system_music(
@@ -1294,7 +1286,6 @@ def install_system_music(
     system_name: str,
     *,
     dry_run: bool = False,
-    overwrite: bool = False,
 ) -> tuple[Optional[Path], str]:
     """Copy the bundled background music for *system_name* to HyperSpin.
 
@@ -1307,17 +1298,16 @@ def install_system_music(
     user is scrolling through systems on the main menu, distinct from the
     attract-mode audio carried by the MP4 video.
 
-    When *overwrite* is ``False`` (default) the file is skipped if present.
-    When *overwrite* is ``True`` (``mainmenu add``) it is always written.
+    One that is there is never replaced.
 
     Returns ``(dest_path, status)`` where *status* ∈
-    ``{"installed", "overwritten", "skipped", "no_asset", "dry_run"}``.
+    ``{"installed", "skipped", "no_asset", "dry_run"}``.
     """
     src = _resolve_asset(_MUSIC_ASSETS, system_name)
     if src is None:
         return None, "no_asset"
     dest = hyperspin_dir / "Media" / "Main Menu" / "Sound" / f"{system_name}{src.suffix}"
-    return _install_asset(src, dest, dry_run, overwrite=overwrite)
+    return _install_asset(src, dest, dry_run, _SOUND_FORMATS)
 
 
 def install_system_video(
@@ -1325,7 +1315,6 @@ def install_system_video(
     system_name: str,
     *,
     dry_run: bool = False,
-    overwrite: bool = False,
 ) -> tuple[Optional[Path], str]:
     """Copy the bundled attract-mode video for *system_name* to HyperSpin.
 
@@ -1338,17 +1327,16 @@ def install_system_video(
     during attract-mode rotation and advances to the next system when it
     ends — no global timer configuration required.
 
-    When *overwrite* is ``False`` (default) the file is skipped if present.
-    When *overwrite* is ``True`` (``mainmenu add``) it is always written.
+    One that is there is never replaced.
 
     Returns ``(dest_path, status)`` where *status* ∈
-    ``{"installed", "overwritten", "skipped", "no_asset", "dry_run"}``.
+    ``{"installed", "skipped", "no_asset", "dry_run"}``.
     """
     src = _resolve_asset(_VIDEO_ASSETS, system_name)
     if src is None:
         return None, "no_asset"
     dest = hyperspin_dir / "Media" / "Main Menu" / "Video" / f"{system_name}.mp4"
-    return _install_asset(src, dest, dry_run, overwrite=overwrite)
+    return _install_asset(src, dest, dry_run, _VIDEO_FORMATS)
 
 
 def install_system_theme(
@@ -1356,7 +1344,6 @@ def install_system_theme(
     system_name: str,
     *,
     dry_run: bool = False,
-    overwrite: bool = False,
 ) -> tuple[Optional[Path], str]:
     """Copy the bundled HyperSpin theme zip for *system_name* to HyperSpin.
 
@@ -1373,17 +1360,16 @@ def install_system_theme(
     theme zip HyperSpin may not play the
     attract-mode audio/video for the system at all.
 
-    When *overwrite* is ``False`` (default) the file is skipped if present.
-    When *overwrite* is ``True`` (``mainmenu add``) it is always written.
+    One that is there is never replaced.
 
     Returns ``(dest_path, status)`` where *status* ∈
-    ``{"installed", "overwritten", "skipped", "no_asset", "dry_run"}``.
+    ``{"installed", "skipped", "no_asset", "dry_run"}``.
     """
     src = _resolve_asset(_THEME_ASSETS, system_name)
     if src is None:
         return None, "no_asset"
     dest = hyperspin_dir / "Media" / "Main Menu" / "Themes" / f"{system_name}.zip"
-    return _install_asset(src, dest, dry_run, overwrite=overwrite)
+    return _install_asset(src, dest, dry_run, _THEME_FORMATS)
 
 
 def install_system_navigate_sound(
@@ -1391,7 +1377,6 @@ def install_system_navigate_sound(
     system_name: str,
     *,
     dry_run: bool = False,
-    overwrite: bool = False,
 ) -> tuple[Optional[Path], str]:
     """Copy the bundled navigate sound for *system_name* to HyperSpin.
 
@@ -1405,13 +1390,13 @@ def install_system_navigate_sound(
     this file lives inside the per-system ``Sound/`` folder.
 
     Returns ``(dest_path, status)`` where *status* ∈
-    ``{"installed", "overwritten", "skipped", "no_asset", "dry_run"}``.
+    ``{"installed", "skipped", "no_asset", "dry_run"}``.
     """
     src = _resolve_asset(_NAVIGATE_SOUND_ASSETS, system_name)
     if src is None:
         return None, "no_asset"
     dest = hyperspin_dir / "Media" / system_name / "Sound" / "Wheel Click.mp3"
-    return _install_asset(src, dest, dry_run, overwrite=overwrite)
+    return _install_asset(src, dest, dry_run, _SOUND_FORMATS)
 
 
 def install_bundled_system_assets(
@@ -1419,7 +1404,6 @@ def install_bundled_system_assets(
     system_name: str,
     *,
     dry_run: bool = False,
-    overwrite: bool = False,
     only: Optional[Collection[str]] = None,
 ) -> dict[str, tuple[Optional[Path], str]]:
     """Install all bundled media assets for *system_name* in one call.
@@ -1429,13 +1413,7 @@ def install_bundled_system_assets(
     :func:`install_system_theme` and returns their results keyed by asset type
     so callers can report each outcome individually.
 
-    *overwrite* is forwarded to each individual installer:
-
-    * ``False`` (default) — skip files that already exist.  Used by
-      ``rebuild --apply`` so user-placed media is preserved.
-    * ``True`` — always write the bundled asset.  Used by
-      ``mainmenu add --apply`` where the user explicitly requests a fresh
-      install of every media file for the wheel.
+    Only what is missing is installed; the files that are there stay.
 
     Return value::
 
@@ -1448,7 +1426,7 @@ def install_bundled_system_assets(
             "navigate_sound": (Path | None, status),
         }
 
-    Each *status* ∈ ``{"installed", "overwritten", "skipped", "no_asset", "dry_run"}``.
+    Each *status* ∈ ``{"installed", "skipped", "no_asset", "dry_run"}``.
 
     *only* limits the run to those asset keys; the others are left out of
     the result.
@@ -1462,7 +1440,7 @@ def install_bundled_system_assets(
         ("navigate_sound", install_system_navigate_sound),
     )
     return {
-        key: install(hyperspin_dir, system_name, dry_run=dry_run, overwrite=overwrite)
+        key: install(hyperspin_dir, system_name, dry_run=dry_run)
         for key, install in installers
         if only is None or key in only
     }
@@ -1764,49 +1742,6 @@ def _read_main_menu_systems(path: Path) -> list[str]:
     return [name for name, _attrs in _read_main_menu_entries(path)]
 
 
-def _write_main_menu(
-    systems: list[str],
-    out_path: Path,
-    attrs: Optional[dict] = None,
-) -> Path:
-    """Write Main Menu.xml in HyperSpin's native minimal format.
-
-    Native shape: a bare ``<menu>`` containing ``<game name="..."/>`` entries,
-    no XML declaration, no ``<header>``, no child elements. This is what
-    HyperSpin ships and what its parser expects; bloated formats (with empty
-    ``<description>``/``<enabled>`` children) cause "Error creating main menu"
-    on some HyperSpin builds.
-
-    *attrs* maps a system to the attributes its entry already had; they are
-    written back after ``name``, so a rewrite never shows a hidden wheel
-    again or loses ``exe="true"``.  With lxml the entries come out as
-    ``<game name="..."/>``, byte for byte what HyperSpin ships and what
-    ``mainmenu`` saves (ElementTree writes ``<game name="..." />``).
-    """
-    from .database import _lxml_etree
-
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    attrs = attrs or {}
-    LET = _lxml_etree()
-    backend = LET if LET is not None else ET
-    root = backend.Element("menu")
-    for sys_name in systems:
-        el = backend.SubElement(root, "game", name=sys_name)
-        for key, value in attrs.get(sys_name, {}).items():
-            el.set(key, value)
-
-    if LET is not None:
-        data = LET.tostring(root, pretty_print=True)
-    else:
-        tree = ET.ElementTree(root)
-        et_indent(tree)
-        buf = io.BytesIO()
-        tree.write(buf, encoding="utf-8", xml_declaration=False)
-        data = buf.getvalue()
-    atomic_write_bytes(out_path, data)
-    return out_path
-
-
 def plan_hs_main_menu(
     systems: list[str],
     config: Config,
@@ -1817,11 +1752,12 @@ def plan_hs_main_menu(
     *dropped* are the wheels the menu lists now and won't any more.  A staging
     folder with no Main Menu of its own starts from the live one.
     """
+    from .database import HyperspinDatabase
+
     source = _main_menu_path(config, output_base)
     if output_base is not None and not source.exists():
         source = _main_menu_path(config)
     existing = _read_main_menu_entries(source)
-    systems_set = set(systems)
 
     # Synthetic wheels are excluded from generate-config's systems list
     # (SKIP_GENERATE_CONFIG) but must not be dropped from Main Menu.xml.
@@ -1829,10 +1765,17 @@ def plan_hs_main_menu(
     # own XML, so we exclude it from the preserve set.
     _preserve = SKIP_GENERATE_CONFIG - {"Main Menu"}
 
-    ordered = [s for s, _attrs in existing if s in systems_set or s in _preserve]
-    dropped = [s for s, _attrs in existing if s not in systems_set and s not in _preserve]
-    already_listed = set(ordered)
-    ordered += [s for s in systems if s not in already_listed]
+    # "mame" on the menu is the MAME folder's wheel: HyperSpin and Windows
+    # don't tell capitals apart.  One with exe="true" starts a program, such as
+    # Search: it has no database or game folder to find.
+    keep = {s.lower() for s in systems} | {s.lower() for s in _preserve} | {
+        s.lower() for s, attrs in existing if attrs.get("exe", "").strip().lower() == "true"}
+    ordered = [s for s, _attrs in existing if s.lower() in keep]
+    dropped = [s for s, _attrs in existing if s.lower() not in keep]
+    # A wheel commented out in the file is off the menu on purpose.
+    menu_file = HyperspinDatabase("Main Menu", source, enabled_as_attribute=True)
+    listed = {s.lower() for s in ordered} | {s.lower() for s in menu_file.commented_out_names()}
+    ordered += [s for s in systems if s.lower() not in listed]
     return ordered, dropped, dict(existing)
 
 
@@ -1840,6 +1783,8 @@ def generate_hs_main_menu(
     systems: list[str],
     config: Config,
     output_base: Optional[Path] = None,
+    *,
+    backup: bool = True,
 ) -> Path:
     """Sync Databases/Main Menu/Main Menu.xml to match *systems*, the whole cabinet's.
 
@@ -1858,40 +1803,42 @@ def generate_hs_main_menu(
     Without this, generate-config would silently remove them on every run.
 
     When the file doesn't exist yet the order of *systems* is used as-is.
+    The file is written by :func:`spindoctor.mainmenu.save_main_menu`, which
+    keeps everything else in it and backs it up (*backup*: off when the caller
+    did).
     """
-    ordered, _dropped, attributes = plan_hs_main_menu(systems, config, output_base)
-    # Kept entries keep their attributes: a wheel hidden with
-    # enabled="False" must stay hidden after generate-config.
-    return _write_main_menu(ordered, _main_menu_path(config, output_base), attributes)
+    ordered, dropped, _listed = plan_hs_main_menu(systems, config, output_base)
+    menu = load_main_menu(config, output_base)
+    menu.entries = [e for e in menu.entries if e.system not in dropped]
+    for name in ordered:
+        add_system(menu, name)
+    return save_main_menu(menu, config, output_base, backup=backup)
 
 
 def upsert_main_menu_system(
     system_name: str,
     config: Config,
     output_base: Optional[Path] = None,
+    *,
+    backup: bool = True,
 ) -> tuple[Path, bool]:
     """Add *system_name* to Main Menu.xml without disturbing other entries.
 
     Returns ``(path, added)`` where ``added`` is False if the system was
-    already listed.  The other entries keep their order and attributes
-    (a hidden wheel stays hidden); the new one goes last.
+    already listed, in any capitals.  The new one goes last, and
+    :func:`spindoctor.mainmenu.save_main_menu` keeps everything else in the
+    file (header, comments, maker, year, hidden wheels) and backs it up
+    (*backup*: off when the caller did).
 
     With *output_base*, a staging folder with no Main Menu of its own yet
     starts from the live one, so the staged file lists every wheel, not just
     this one.  When the system is already listed, nothing is written and the
     file that lists it is returned.
     """
-    out_path = _main_menu_path(config, output_base)
-    source = out_path
-    if output_base is not None and not out_path.exists():
-        source = _main_menu_path(config)
-    existing = _read_main_menu_entries(source)
-    names = [name for name, _attrs in existing]
-    if system_name in names:
-        return source, False
-    names.append(system_name)
-    _write_main_menu(names, out_path, dict(existing))
-    return out_path, True
+    menu = load_main_menu(config, output_base)
+    if not add_system(menu, system_name):
+        return menu.xml_path, False
+    return save_main_menu(menu, config, output_base, backup=backup), True
 
 
 # ─── System database stubs ────────────────────────────────────────────────────
@@ -2092,52 +2039,64 @@ def _resolve_pclauncher_exe(rom_path, title: str):
     return rom_path
 
 
-def rewrite_pclauncher_application(ini_path: Path, section: str, new_exe: Path) -> bool:
-    """Update ``Application=`` and ``WorkingFolder=`` in *section* of *ini_path*.
+def _with_pclauncher_program(text: str, section: str, new_exe) -> tuple[str, list]:
+    """*text* with *new_exe* as the program of ``[section]``, and the changes, as
+    :func:`set_pclauncher_keys` gives them. Every other key stays."""
+    now = read_pclauncher_section(text, section) or {}
+    values: dict = {"Application": str(new_exe)}
+    # Without one, PCLauncher starts the program in its own folder.
+    if "workingfolder" in now or not now.get("application"):
+        values["WorkingFolder"] = str(new_exe.parent)
+    return set_pclauncher_keys(text, section, values)
 
-    Only those two keys are modified; all other keys (``FadeTitle=``, etc.)
-    survive verbatim.  Line endings are preserved.  If *section* is not found
-    in the file, the block is appended.  Returns ``True`` when the file was
-    actually changed, ``False`` when it was unchanged or missing.
+
+def rewrite_pclauncher_application(
+    ini_path: Path, section: str, new_exe: Path,
+    backup: Optional[Callable[[Path], object]] = None,
+) -> bool:
+    """Set ``Application=`` and ``WorkingFolder=`` in *section* of *ini_path*.
+
+    Only those two keys are modified or added; all other keys (``FadeTitle=``,
+    etc.) survive verbatim, and so do line endings.  If *section* is not found
+    in the file, it is appended.  *backup* gets the file's path before it is
+    written.  Returns ``True`` when the file was actually changed, ``False``
+    when it was unchanged or missing.
     """
     if not ini_path.exists():
         return False
     text, encoding = _read_windows_text_with_encoding(ini_path)
-    lines = text.splitlines(keepends=True)
-    in_section = False
-    section_found = False
-    new_lines: list = []
-    changed = False
-    for line in lines:
-        stripped = line.rstrip("\r\n")
-        eol = line[len(stripped):]
-        name = _ini_section_name(line)
-        if name is not None:
-            in_section = name.lower() == section.lower()
-            if in_section:
-                section_found = True
-        if in_section and re.match(r"(?i)^Application\s*=", stripped):
-            want = f"Application={new_exe}"
-            if stripped != want:
-                new_lines.append(want + eol)
-                changed = True
-                continue
-        if in_section and re.match(r"(?i)^WorkingFolder\s*=", stripped):
-            want = f"WorkingFolder={new_exe.parent}"
-            if stripped != want:
-                new_lines.append(want + eol)
-                changed = True
-                continue
-        new_lines.append(line)
-    if not section_found:
-        # Section is absent — append it after a blank separator line.
-        if new_lines and not new_lines[-1].endswith("\n"):
-            new_lines.append("\n")
-        new_lines.append("\n" + _pclauncher_ini_text(section, new_exe))
-        changed = True
-    if changed:
-        atomic_write_bytes(ini_path, "".join(new_lines).encode(encoding, errors="surrogateescape"))
-    return changed
+    text, changes = _with_pclauncher_program(text, section, new_exe)
+    if not changes:
+        return False
+    if backup is not None:
+        backup(ini_path)
+    atomic_write_bytes(ini_path, text.encode(encoding, errors="surrogateescape"))
+    return True
+
+
+def pclauncher_program_change(ini_path: Path, section: str, rom_path, title: str) -> Optional[tuple[str, str]]:
+    """The program *ini_path* has for a game and the one overwriting it sets, or
+    None when it stays as it is."""
+    if _starts_without_program(ini_path, section):
+        return None
+    text, _encoding = _read_windows_text_with_encoding(ini_path)
+    new_exe = _resolve_pclauncher_exe(rom_path, title)
+    if not _with_pclauncher_program(text, section, new_exe)[1]:
+        return None
+    return (read_pclauncher_section(text, section) or {}).get("application", ""), str(new_exe)
+
+
+def _starts_without_program(ini_path: Path, section: str) -> bool:
+    """True when Steam, Origin, a disc image, or an address such as
+    ``steam://...`` starts the game of *ini_path*: a program set there would
+    take its place."""
+    from .pc_setup import _ADDRESS
+
+    values = read_pclauncher_section(_read_windows_text_with_encoding(ini_path)[0], section) or {}
+    program = (values.get("application") or "").strip().strip('"')
+    return bool(_ADDRESS.match(program)) or not program and bool(
+        values.get("steamid") or values.get("discimage")
+        or values.get("origingame", "").lower() not in ("", "false"))
 
 
 # The per-game keys RocketLauncher's PCLauncher module reads (PCLauncher.ahk
@@ -2808,6 +2767,8 @@ def generate_pclauncher_inis(
     overwrite: bool = False,
     title_to_section: Optional[dict] = None,
     keep_dir: Optional[Path] = None,
+    backup: Optional[Callable[[Path], object]] = None,
+    problems: Optional[list[str]] = None,
 ) -> tuple[Path, list[Path], list[Path]]:
     """Write per-game PCLauncher INIs for *system_name*.
 
@@ -2827,10 +2788,15 @@ def generate_pclauncher_inis(
 
     Returns ``(module_dir, written_paths, skipped_paths)``.  Existing INIs
     are left alone unless *overwrite* is set so user edits survive a
-    re-run of ``add-pc-system``.  When the INIs are staged (*output_base*),
+    re-run of ``add-pc-system``.  *overwrite* sets only the program and its
+    folder in them, after *backup* was called with the path; one that is
+    right already counts as skipped.  When the INIs are staged (*output_base*),
     *keep_dir* is the live ``Modules/PCLauncher/<system>`` folder: an INI
     already there counts as existing too, so no fresh copy of it is staged
     to be copied over it later.
+
+    An INI that can't be written adds a line to *problems* and the rest are
+    written; without *problems* the error is raised.
     """
     rl_base = output_base or (
         Path(config.rocketlauncher_dir) if config.rocketlauncher_dir else None
@@ -2853,13 +2819,31 @@ def generate_pclauncher_inis(
         ini_path = module_dir / f"{stem}.ini"
         section = _sec.get(title, title)
         live_ini = keep_dir / ini_path.name if keep_dir is not None else None
-        if not overwrite and (ini_path.exists() or (live_ini is not None and live_ini.exists())):
-            skipped.append(ini_path if ini_path.exists() else live_ini)
+        there = next((p for p in (ini_path, live_ini) if p is not None and p.exists()), None)
+        if there is not None and not overwrite:
+            skipped.append(there)
             continue
-        # If the "rom" RL found is not an exe (e.g. webcache.zip from a GOG
-        # install), resolve the real game executable from the same folder.
-        resolved = _resolve_pclauncher_exe(exe_path, title)
-        ini_path.write_text(_pclauncher_ini_text(section, resolved), encoding="utf-8")
+        try:
+            # If the "rom" RL found is not an exe (e.g. webcache.zip from a GOG
+            # install), resolve the real game executable from the same folder.
+            resolved = _resolve_pclauncher_exe(exe_path, title)
+            if there is None:
+                ini_path.write_text(_pclauncher_ini_text(section, resolved), encoding="utf-8")
+            elif _starts_without_program(there, section):
+                skipped.append(there)
+                continue
+            else:
+                if there != ini_path:
+                    shutil.copyfile(there, ini_path)
+                if not rewrite_pclauncher_application(
+                        ini_path, section, resolved, backup if there == ini_path else None):
+                    skipped.append(ini_path)
+                    continue
+        except OSError as exc:
+            if problems is None:
+                raise
+            problems.append(f"{ini_path}: {exc.strerror or exc}")
+            continue
         written.append(ini_path)
     return module_dir, written, skipped
 

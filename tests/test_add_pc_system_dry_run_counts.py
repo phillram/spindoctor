@@ -73,7 +73,7 @@ def test_dry_run_keeps_count_when_every_ini_exists(cabinet):
     out = _run("--no-interactive")
     assert _count(out, r"would write (\d+) INI\(s\)") is None
     assert _count(out, r"would keep (\d+) existing INI\(s\)") == 2
-    assert "--overwrite-pclauncher to replace" in out
+    assert "--overwrite-pclauncher to set their program again" in out
 
 
 def test_dry_run_counts_new_and_kept_inis(cabinet):

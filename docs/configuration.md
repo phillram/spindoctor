@@ -77,7 +77,8 @@ spindoctor config system clear "MAME (Vector)"
 Optional flags set only supplied values: `--screenscraper-id`, `--thegamesdb-id`,
 `--rom-extensions` (CSV), `--layout` (`flat`, `per-game-folder`, `multi-disc-m3u`),
 `--emulator`, `--rom-path`, `--launchbox-platform` and `--libretro-system` (both
-repeatable, searched in order).
+repeatable, searched in order). An empty value (`--emulator ""`) removes that
+override and leaves the others.
 Emulator names must match RocketLauncher's registry.
 Existing launcher choices are not universally overwritten by config generation.
 
