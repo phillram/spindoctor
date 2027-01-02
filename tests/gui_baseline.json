@@ -2616,7 +2616,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor cleanup run --include metadata-cache,match-cache,media-pick-cache,pc-titles-cache,listxml-cache,preview-temp,partial-downloads,audit-exports --older-than 30 --apply --yes"
+      "run": "spindoctor cleanup run --include metadata-cache,listxml-cache,preview-temp,partial-downloads,audit-exports --older-than 30 --apply --yes"
      }
     ],
     "outcome": "command"
@@ -2625,7 +2625,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor cleanup run --include metadata-cache,match-cache,media-pick-cache,pc-titles-cache,listxml-cache,preview-temp,partial-downloads,audit-exports --older-than 30"
+      "run": "spindoctor cleanup run --include metadata-cache,listxml-cache,preview-temp,partial-downloads,audit-exports --older-than 30"
      }
     ],
     "outcome": "command"
@@ -2817,22 +2817,12 @@
   },
   "Maintenance / Remove duplicate region and revision variants / Undo most recent curate": {
    "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor curate --undo"
-     }
-    ],
-    "outcome": "command"
+    "outcome": "validation",
+    "validation": "Nothing to undo: no archived ROMs are on record. A delete can't be undone."
    },
    "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor curate --undo"
-     }
-    ],
-    "outcome": "command"
+    "outcome": "validation",
+    "validation": "Nothing to undo: no archived ROMs are on record. A delete can't be undone."
    }
   },
   "Metadata & Media / Add one local media file / Add media file": {

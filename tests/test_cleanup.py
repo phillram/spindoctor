@@ -90,7 +90,7 @@ def test_safe_flag_categories(isolated_home):
     reports = scan(cfg)
     safe = {k: r.safe for k, r in reports.items()}
     # caches and audit exports rebuild themselves; backups/manifests do not.
-    assert safe["match-cache"] is True
+    assert safe["match-cache"] is False     # some of it was chosen by hand
     assert safe["metadata-cache"] is True
     assert safe["audit-exports"] is True
     assert safe["partial-downloads"] is True
@@ -100,12 +100,12 @@ def test_safe_flag_categories(isolated_home):
 
 
 def test_cleanup_safety_flags_agree_across_cli_and_gui(isolated_home):
-    from spindoctor.gui import _CLEANUP_CATEGORIES
+    from spindoctor.gui import _CLEANUP_CATEGORIES, _HAND_MADE_CATEGORIES
     reports = scan(Config())
     assert set(reports) == set(cleanup_mod.CATEGORY_KEYS)
     assert {key for key, report in reports.items() if report.safe} == set(cleanup_mod.SAFE_CATEGORY_KEYS)
     for key, _label, safe in _CLEANUP_CATEGORIES:
-        assert reports[key].safe == safe
+        assert reports[key].safe == (safe and key not in _HAND_MADE_CATEGORIES)
 
 
 def test_scan_finds_partial_download_sidecars(isolated_home, tmp_path):
@@ -277,3 +277,22 @@ def test_prune_empty_dirs_only_takes_spindoctors_own_folders(isolated_home, tmp_
     assert (roms / "New System").is_dir() and (media / "New System" / "Images" / "Wheel").is_dir()
     assert (media / "NES" / "Video").is_dir() and not any((media / "NES" / "Video").iterdir())
     assert not cached.parent.exists()
+
+
+def test_only_dated_backups_are_offered_and_never_the_one_in_use(isolated_home, tmp_path):
+    """`ledblinky profiles` reads the first copy of Controls.ini, and a MAME.bak
+    without a date is somebody's own."""
+    databases = tmp_path / "HyperSpin" / "Databases" / "MAME"
+    lights = tmp_path / "LEDBlinky"
+    databases.mkdir(parents=True)
+    lights.mkdir()
+    for name in ("MAME.bak", "MAME.xml.bak", "MAME.20260102_030405.bak", "MAME.20260102_030405_2.bak"):
+        (databases / name).write_text("x", encoding="utf-8")
+    (lights / "controls.ini").write_text("[rally]\n", encoding="utf-8")
+    for name in ("controls.ini.20250102_030405.bak", "controls.ini.20260102_030405.bak", "colors.bak"):
+        (lights / name).write_text("[rally]\nP1NumButtons=2\n", encoding="utf-8")
+    config = Config(hyperspin_dir=str(tmp_path / "HyperSpin"), ledblinky_dir=str(lights))
+    reports = scan(config, ["db-backups", "ledblinky-backups"])
+    assert sorted(f.path.name for f in reports["db-backups"].files) == [
+        "MAME.20260102_030405.bak", "MAME.20260102_030405_2.bak"]
+    assert [f.path.name for f in reports["ledblinky-backups"].files] == ["controls.ini.20260102_030405.bak"]

@@ -96,7 +96,8 @@ spindoctor config game-override clear "PC Games" Hades
 provider URLs. Exact system/game names matter. Scraper IDs bypass name matching;
 if an explicit ID fails, that source does not silently choose another game.
 
-Use `ignore` for exclusions, `match` for cached match decisions, and
+Use `ignore` for exclusions (`curate` leaves ignored games alone too; capitals
+don't matter), `match` for cached match decisions, and
 `emulator-title` for synthetic-launch window-title mappings.
 
 ## Launch-test settings
@@ -129,6 +130,8 @@ such as `gui_last_active_tab` and `gui_last_systems`, are ignored.
 
 `gui_meta_subset`, `gui_meta_auto_best`, `gui_meta_all_games`, `gui_meta_no_cache`
 and `gui_curate_regions` retain form preferences. Apply is never persisted.
+`curate_keep_files` holds, by system, the names of the files unticked in the
+GUI's duplicate preview; `curate` leaves them alone.
 
 ## Filesystem considerations
 

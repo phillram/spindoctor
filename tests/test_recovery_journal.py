@@ -49,6 +49,7 @@ def test_move_intent_survives_interruption_inside_move(cabinet, tmp_path, monkey
         apply = lambda: edit.apply_rename(plan, cfg, manifest_dir=manifests)
         undo = lambda p: edit.undo_rename(p, cfg)
     elif operation == "curate":
+        src.with_name("keep.nes").write_bytes(b"kept")
         groups = [curate.CurationGroup("Game", src.with_name("keep.nes"), [src])]
         apply = lambda: curate.apply_curation(groups, cfg, "NES", manifest_dir=manifests)
         undo = curate.undo_curation

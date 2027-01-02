@@ -289,7 +289,6 @@ def test_migrate_components_match_cli_components():
 @pytest.mark.parametrize("answer", [True, False])
 @pytest.mark.parametrize("method,command", [
     ("_run_migrate_undo", ["migrate", "--undo", "latest"]),
-    ("_run_curate_undo", ["curate", "--undo"]),
 ])
 def test_undo_buttons_ask_before_moving_files(method, command, answer):
     """Undo has no dry run, so with Apply changes off these moved files unasked."""
@@ -7031,3 +7030,131 @@ def test_a_saved_order_is_not_called_unsaved_after_another_system_is_picked(monk
     app._gwm_loaded_system, app._gwm_data, app._gwm_dirty = "Atari 2600", [], False
     app._on_proc_done(gui._DoneMarker(0, app._proc_on_complete, app._proc))
     assert app._unsaved_changes() == []
+
+
+# ─── Maintenance: nothing goes that wasn't shown and confirmed ───────────────
+
+
+def _maintenance_gui(monkeypatch, config_home, apply_on, answer=True):
+    app = _setup_gui(monkeypatch, config_home)
+    app.messagebox.askyesno = Mock(return_value=answer)
+    app._global_apply_var = _Value(apply_on)
+    app._flash_validation = Mock()
+    app._run_cli = Mock(return_value=True)
+    return app
+
+
+@pytest.mark.parametrize("apply_on, answer, sent", [(False, True, False), (True, False, None), (True, True, True)])
+@pytest.mark.parametrize("action", ["archive", "delete"])
+def test_curate_preview_follows_apply_and_sends_only_ticked_files(
+        monkeypatch, config_home, tmp_path, action, apply_on, answer, sent):
+    """The window deleted ROMs with Apply changes off."""
+    app = _maintenance_gui(monkeypatch, config_home, apply_on, answer)
+    going, staying = tmp_path / "Rally (Europe).nes", tmp_path / "Rally (Japan).nes"
+    rows = {"a": (0, going), "b": (0, staying)}
+    tree = SimpleNamespace(item=lambda iid, _what: "☑  x" if iid == "a" else "☐  x")
+    win = Mock()
+    listed = []
+    app._run_cli.side_effect = lambda _binary, args, on_complete: listed.append(
+        Path(args[-1]).read_text(encoding="utf-8-sig")) or on_complete(0) or True
+
+    app._apply_curate_preview(win, ["--system", "NES", "--prefer-revision", "latest"], rows, tree, action)
+    assert app.messagebox.askyesno.called is apply_on
+    if sent is None:
+        app._run_cli.assert_not_called()
+        return
+    args = app._run_cli.call_args.args[1]
+    assert args[:-1] == ["curate", "--system", "NES", "--prefer-revision", "latest", "--action", action,
+                         *(["--yes", "--apply"] if sent else []), "--files-from"]
+    assert listed == [str(going)] and not Path(args[-1]).exists()
+    assert win.destroy.called is sent
+
+
+def test_curate_preview_remembers_what_was_unticked(monkeypatch, config_home, tmp_path):
+    """The page's own button archived a game that was unticked in the preview."""
+    from spindoctor.config import Config, load_config, save_config
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        roms = tmp_path / "roms" / "Sony PlayStation"
+        roms.mkdir(parents=True)
+        for region in ("USA", "Europe"):
+            (roms / f"Rally ({region}).cue").write_text(f'FILE "Rally ({region}).bin" BINARY\n', encoding="utf-8")
+            (roms / f"Rally ({region}).bin").write_text("x", encoding="utf-8")
+        save_config(Config(roms_dir=str(tmp_path / "roms")))
+        app._curate_all_var.set(False)
+        app._curate_system_var.set("Sony PlayStation")
+
+        def open_preview():
+            monkeypatch.setattr(app, "_run_background", lambda worker, done, failed=None: done(worker()))
+            app._show_curate_preview()
+            win = app.root.winfo_children()[-1]
+            tree = next(w for f in win.winfo_children() for w in f.winfo_children() if w.winfo_class() == "Treeview")
+            title, = tree.get_children()
+            return win, tree, tree.get_children(title)[1:]
+
+        win, tree, rows = open_preview()
+        assert [tree.item(r, "values")[0] for r in rows] == ["RETIRE", "RETIRE"]
+        tree.selection_set(rows[0])
+        next(b for f in win.winfo_children() for b in f.winfo_children()
+             if b.winfo_class() == "TButton" and str(b.cget("text")) == "Toggle selected").invoke()
+        # the whole disc game stays, not one of its files
+        assert [tree.item(r, "values")[0] for r in rows] == ["SKIP", "SKIP"]
+        kept = {"Sony PlayStation": ["Rally (Europe).bin", "Rally (Europe).cue"]}
+        assert load_config().curate_keep_files == kept
+        win.destroy()
+        win, tree, rows = open_preview()
+        assert [tree.item(r, "values")[0] for r in rows] == ["SKIP", "SKIP"]
+        assert tree.item(tree.get_children()[0], "text").endswith("(3 variants)")
+        # a second preview that is open saves only what is changed in it
+        app._remember_curate_choices("Sony PlayStation", {roms / "Golf (Japan).cue": False})
+        assert load_config().curate_keep_files["Sony PlayStation"] == [*kept["Sony PlayStation"], "Golf (Japan).cue"]
+        app._remember_curate_choices("Sony PlayStation", {roms / "Golf (Japan).cue": True})
+        assert load_config().curate_keep_files == kept
+        # ticked again, it may go
+        tree.selection_set(rows[0])
+        next(b for f in win.winfo_children() for b in f.winfo_children()
+             if b.winfo_class() == "TButton" and str(b.cget("text")) == "Toggle selected").invoke()
+        assert [tree.item(r, "values")[0] for r in rows] == ["RETIRE", "RETIRE"]
+        assert load_config().curate_keep_files == {}
+        win.destroy()
+    finally:
+        app.root.destroy()
+
+
+@pytest.mark.parametrize("answer", [True, False])
+def test_undo_curate_names_what_comes_back(monkeypatch, config_home, answer):
+    import json
+
+    from spindoctor import curate
+
+    monkeypatch.setattr(curate, "CURATION_DIR", config_home / "curation")
+    app = _maintenance_gui(monkeypatch, config_home, False, answer)
+    app._run_curate_undo()
+    app._run_cli.assert_not_called()
+    (config_home / "curation").mkdir()
+    (config_home / "curation" / "curate-20260612_101500.json").write_text(json.dumps(
+        {"timestamp": "20260612_101500", "system": "SNES", "action": "archive", "moves": [{}, {}]}), encoding="utf-8")
+    app._run_curate_undo()
+    assert "SNES, 2 file(s) archived 2026-06-12 10:15" in app.messagebox.askyesno.call_args.args[1]
+    assert app._run_cli.call_args_list == ([((("spindoctor", ["curate", "--undo"])),)] if answer else [])
+
+
+@pytest.mark.parametrize("ticked, older, answer, sent", [
+    (["metadata-cache"], "30", None, ["--older-than", "30", "--apply", "--yes"]),
+    (["metadata-cache", "db-backups"], "30", True, ["--include-unsafe", "--older-than", "30", "--apply", "--yes"]),
+    (["metadata-cache", "db-backups"], "30", False, None),
+    (["match-cache"], "0", True, ["--include-unsafe", "--apply", "--yes"]),
+    (["metadata-cache"], "", None, None),
+])
+def test_cleanup_asks_before_it_deletes_what_cannot_be_rebuilt(
+        monkeypatch, config_home, ticked, older, answer, sent):
+    app = _maintenance_gui(monkeypatch, config_home, True, answer)
+    app._cleanup_cat_vars = {key: _Value(key in ticked) for key, _label, _safe in gui._CLEANUP_CATEGORIES}
+    app._cleanup_older_var = _Value(older)
+    app._run_cleanup()
+    assert app.messagebox.askyesno.called is (answer is not None)
+    if sent is None:
+        app._run_cli.assert_not_called()
+    else:
+        app._run_cli.assert_called_once_with("spindoctor", ["cleanup", "run", "--include", ",".join(ticked), *sent])

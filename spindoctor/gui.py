@@ -21,6 +21,7 @@ Run via:
 """
 from __future__ import annotations
 
+import atexit
 import os
 import queue
 import re
@@ -794,6 +795,8 @@ _CLEANUP_CATEGORIES: tuple[tuple[str, str, bool], ...] = (
     ("db-backups",            "HyperSpin DB backups",           False),
     ("ledblinky-backups",     "LEDBlinky file backups",         False),
 )
+# In the first group, but not ticked: a choice made by hand is asked again.
+_HAND_MADE_CATEGORIES = ("match-cache", "media-pick-cache", "pc-titles-cache")
 
 
 # Verbs that never modify disk state and therefore never accept --apply.
@@ -10232,8 +10235,8 @@ class _SpinDoctorGUI:
         _attach_tooltip(
             _curate_action_combo,
             "archive (default, recommended): retired ROMs are moved to "
-            "a per-system zip under ~/.spindoctor/curate-archive/ and "
-            "are fully recoverable via 'Undo most recent curate'. "
+            "a _retired folder beside them, and 'Undo most recent curate' "
+            "brings them back. "
             "delete: ROMs are permanently removed from disk with no "
             "undo path. Pick delete only when you've already curated "
             "the system once and confirmed the archive is correct.",
@@ -10276,7 +10279,7 @@ class _SpinDoctorGUI:
         unsafe_cats = [(k, lbl) for k, lbl, s in _CLEANUP_CATEGORIES if not s]
         cols = 3
         for i, (key, lbl) in enumerate(safe_cats):
-            var = self.tk.BooleanVar(value=True)
+            var = self.tk.BooleanVar(value=key not in _HAND_MADE_CATEGORIES)
             self._cleanup_cat_vars[key] = var
             self.ttk.Checkbutton(
                 cln_cats_frame, text=lbl, variable=var,
@@ -10625,19 +10628,23 @@ class _SpinDoctorGUI:
             return None
         return ["--system", system]
 
-    def _run_curate(self) -> None:
-        sys_args = self._curate_system_args()
-        if sys_args is None:
-            return
-        args = ["curate", *sys_args,
-                "--prefer-revision", self._curate_revision_var.get()]
-        regions = ",".join(
-            r for r, v in self._curate_region_vars.items() if v.get()
-        )
+    def _curate_options(self) -> list[str]:
+        args = ["--prefer-revision", self._curate_revision_var.get()]
+        regions = ",".join(r for r, v in self._curate_region_vars.items() if v.get())
         if regions:
             args += ["--regions", regions]
         if self._curate_proto_var.get():
             args.append("--include-proto")
+        return args
+
+    def _run_curate(self) -> None:
+        sys_args = self._curate_system_args()
+        if sys_args is None:
+            return
+        args = ["curate", *sys_args, *self._curate_options()]
+        regions = ",".join(
+            r for r, v in self._curate_region_vars.items() if v.get()
+        )
         action = self._curate_action_var.get()
         if action != "archive":
             args += ["--action", action]
@@ -10656,7 +10663,7 @@ class _SpinDoctorGUI:
                 if not self.messagebox.askyesno(
                     "Permanently delete duplicate ROMs?",
                     f"Targeting: {system_label}\n"
-                    f"Regions kept: {regions or 'config default'}\n"
+                    f"Regions first: {regions or 'config default'}\n"
                     f"Revision preference: {self._curate_revision_var.get()}\n\n"
                     "All ROMs flagged for retirement will be permanently "
                     "DELETED from disk — there is no undo for delete "
@@ -10670,10 +10677,18 @@ class _SpinDoctorGUI:
         self._run_cli("spindoctor", args)
 
     def _run_curate_undo(self) -> None:
+        from . import curate as curate_mod
+
+        manifests = curate_mod.latest_run_manifests()
+        if not manifests:
+            self._flash_validation(
+                "Nothing to undo: no archived ROMs are on record. A delete can't be undone.")
+            return
         if not self.messagebox.askyesno(
             "Undo most recent curate?",
-            "Move the ROMs archived by the most recent curate run back to "
-            "their system folders?\n\n"
+            "Move the ROMs of the most recent archive run back to their system folders?\n\n"
+            + "\n".join(f"• {curate_mod.describe_manifest(m)}" for m in manifests)
+            + "\n\nA later run that deleted ROMs can't be undone.\n\n"
             "This happens right away, even with Apply changes off: undo has "
             "no preview.",
         ):
@@ -10694,28 +10709,27 @@ class _SpinDoctorGUI:
 
         Each title is a parent row; under it the kept ROM appears with
         an unchecked status, and each retire candidate appears with a
-        checkbox. Toggling a checkbox vetoes that row's retirement.
-        Apply runs `apply_curation` against the (possibly filtered)
-        groups — bypassing the CLI so we don't have to round-trip a
-        list of "skip these specific files" through argv.
+        checkbox. Unticking one is remembered (``curate_keep_files``), so the
+        page's own button and the CLI leave the file alone too. Apply hands
+        the ticked files to ``curate --files-from``.
         """
         # Multi-system preview is unwieldy in a single tree and the
         # scan can take minutes. Force one-system-at-a-time here.
         if self._curate_all_var.get():
             self._flash_validation(
-                "Preview handles one system at a time — uncheck "
-                "'All systems' and pick a specific one (or use Run "
-                "curate for a multi-system pass)."
+                "Preview handles one system at a time. Uncheck "
+                "'All systems' and pick one in the sidebar."
             )
             return
         system = self._curate_system_var.get().strip()
         if not system:
-            self._flash_validation("Type a system name (e.g. 'NES') first.")
+            self._flash_validation("Pick a system in the sidebar first.")
             return
 
         regions = ",".join(
             r for r, v in self._curate_region_vars.items() if v.get()
         )
+        options = self._curate_options()
         prefer_latest = self._curate_revision_var.get() == "latest"
         prefer_no_proto = not self._curate_proto_var.get()
 
@@ -10763,18 +10777,16 @@ class _SpinDoctorGUI:
         # iid → (group_index, retire_path). Only retire rows are in here;
         # keep rows aren't toggleable so don't need an entry.
         retire_iids: dict[str, tuple] = {}
-        # group_index → CurationGroup, to round-trip into apply_curation.
+        # group_index → CurationGroup
         groups_by_idx: dict[int, object] = {}
 
         # Only the queue-based completion callbacks below may touch Tk.
         def worker():
             from . import curate as curate_mod
             cfg = load_config()
-            prefs = (curate_mod.parse_regions(regions) if regions
-                     else list(cfg.region_preferences))
             return curate_mod.curate_system(
                 system, cfg,
-                preferences=prefs,
+                preferences=curate_mod.parse_regions(regions),
                 prefer_revision_latest=prefer_latest,
                 prefer_no_proto=prefer_no_proto,
             )
@@ -10806,7 +10818,7 @@ class _SpinDoctorGUI:
                 groups_by_idx[g_idx] = g
                 parent = tree.insert(
                     "", "end",
-                    text=f"{g.title}  ({1 + len(g.retire)} variants)",
+                    text=f"{g.title}  ({1 + len(g.retire) + len(g.spared)} variants)",
                     values=("", ""), open=False,
                 )
                 # Keep row first (no checkbox; can't be vetoed).
@@ -10815,17 +10827,25 @@ class _SpinDoctorGUI:
                     text=f"      {g.keep.name}",
                     values=("KEEP", g.reasons.get(g.keep.name, "")),
                 )
-                for r in g.retire:
+                for r in sorted([*g.retire, *g.spared], key=lambda p: p.name.lower()):
+                    glyph, action = ((self._CURATE_SKIP_GLYPH, "SKIP") if r in g.spared
+                                     else (self._CURATE_RETIRE_GLYPH, "RETIRE"))
                     iid = tree.insert(
                         parent, "end",
-                        text=f"  {self._CURATE_RETIRE_GLYPH}  {r.name}",
-                        values=("RETIRE", g.reasons.get(r.name, "")),
+                        text=f"  {glyph}  {r.name}",
+                        values=(action, g.reasons.get(r.name, "")),
                     )
                     retire_iids[iid] = (g_idx, r)
 
+        def game_of(iid: str) -> tuple:
+            g_idx, path = retire_iids[iid]
+            return g_idx, groups_by_idx[g_idx].part_of.get(path, path)
+
         def toggle_selected(_evt=None) -> None:
-            for iid in tree.selection():
-                if iid not in retire_iids:
+            # A disc game goes or stays as a whole, tracks included.
+            games = {game_of(iid) for iid in tree.selection() if iid in retire_iids}
+            for iid in retire_iids:
+                if game_of(iid) not in games:
                     continue
                 text = tree.item(iid, "text")
                 if self._CURATE_RETIRE_GLYPH in text:
@@ -10842,6 +10862,10 @@ class _SpinDoctorGUI:
                     )
                     tree.item(iid, text=new, values=("RETIRE",
                               tree.item(iid, "values")[1]))
+            if games:
+                toggled = {path: self._CURATE_RETIRE_GLYPH in tree.item(iid, "text")
+                           for iid, (_g_idx, path) in retire_iids.items() if game_of(iid) in games}
+                self._remember_curate_choices(system, toggled)
 
         tree.bind("<space>", toggle_selected)
         tree.bind("<Double-Button-1>", toggle_selected)
@@ -10861,7 +10885,7 @@ class _SpinDoctorGUI:
 
         def apply() -> None:
             self._apply_curate_preview(
-                win, system, retire_iids, groups_by_idx, tree, action_var.get(),
+                win, ["--system", system, *options], retire_iids, tree, action_var.get(),
             )
 
         self.ttk.Button(
@@ -10877,163 +10901,109 @@ class _SpinDoctorGUI:
 
         self._run_background(worker, populate, failed)
 
-    def _apply_curate_preview(
-        self, win, system: str, retire_iids: dict, groups_by_idx: dict,
-        tree, action: str,
-    ) -> None:
-        """Build a filtered list of CurationGroups from the tree state and
-        run ``apply_curation`` against it.
+    def _ticked_curate_files(self, retire_iids: dict, tree) -> list:
+        return [path for iid, (_g_idx, path) in retire_iids.items()
+                if self._CURATE_RETIRE_GLYPH in tree.item(iid, "text")]
 
-        Per-group rule: drop retire entries the user un-checked. If a
-        group ends up with zero retirements, drop the whole group — the
-        CLI's ``--undo`` only stores groups with at least one retire.
-        """
-        from . import curate as curate_mod
+    def _remember_curate_choices(self, system: str, toggled: dict) -> None:
+        """Save for the next run which files were just ticked or unticked:
+        ``{path: ticked}``. Only those: another open preview has its own."""
+        names = {path.name.casefold() for path in toggled}
+        try:
+            cfg = load_config()
+            keep = [name for name in cfg.curate_keep_files.pop(system, []) if name.casefold() not in names]
+            keep += [path.name for path, ticked in toggled.items() if not ticked]
+            if keep:
+                cfg.curate_keep_files[system] = keep
+            save_config(cfg)
+        except Exception as exc:  # noqa: BLE001 — the window's own Apply still follows the ticks
+            self._report_action_error(
+                "curate preview", "Your choice couldn't be saved",
+                f"Archive or delete duplicates won't know about it. {type(exc).__name__}: {exc}",
+            )
 
-        # Bucket the still-checked retire paths by group index.
-        retain: dict[int, list] = {}
-        for iid, (g_idx, retire_path) in retire_iids.items():
-            text = tree.item(iid, "text")
-            if self._CURATE_RETIRE_GLYPH in text:
-                retain.setdefault(g_idx, []).append(retire_path)
-
-        if not retain:
+    def _apply_curate_preview(self, win, options: list[str], retire_iids: dict, tree, action: str) -> None:
+        """Run ``curate`` for the files still ticked, as a preview or for real."""
+        files = self._ticked_curate_files(retire_iids, tree)
+        if not files:
             self._flash_validation(
                 "Nothing to apply — every retirement is unchecked. "
                 f"Toggle some rows back to {self._CURATE_RETIRE_GLYPH} "
                 "and try again."
             )
             return
-
         if self._refused_as_busy():
             return
 
-        filtered = []
-        for g_idx, kept_retires in retain.items():
-            g = groups_by_idx[g_idx]
-            filtered.append(curate_mod.CurationGroup(
-                title=g.title, keep=g.keep,
-                retire=sorted(kept_retires, key=lambda p: p.name.lower()),
-                reasons=g.reasons,
-            ))
-
-        # Confirm before destructive action — `delete` has no undo.
-        if action == "delete":
-            if not self.messagebox.askyesno(
-                "Confirm DELETE",
-                f"Delete {sum(len(g.retire) for g in filtered)} ROM "
-                f"file(s) across {len(filtered)} title(s)?\n\n"
-                "There is NO undo for delete. Use 'archive' if you "
-                "might want to recover them later.",
-            ):
+        args = ["curate", *options, "--action", action]
+        applying = self._global_apply_var.get()
+        if applying:
+            # Confirm before destructive action — `delete` has no undo.
+            if action == "delete":
+                title, question = "Confirm DELETE", (
+                    f"Delete {len(files)} ROM file(s)?\n\n"
+                    "There is NO undo for delete. Use 'archive' if you "
+                    "might want to recover them later.")
+            else:
+                title, question = "Confirm archive", (
+                    f"Move {len(files)} ROM file(s) into a _retired folder beside each file?\n\n"
+                    "'Undo most recent curate' on the Maintenance page brings them back.")
+            if not self.messagebox.askyesno(title, question, parent=win):
                 return
-        else:
-            if not self.messagebox.askyesno(
-                "Confirm archive",
-                f"Archive {sum(len(g.retire) for g in filtered)} ROM "
-                f"file(s) across {len(filtered)} title(s) into a _retired "
-                "folder beside each file?\n\n"
-                "Reversible: open the History tab → Browse manifests / undo "
-                "and pick the run you want to reverse.",
-            ):
-                return
+            args += ["--yes", "--apply"]
 
-        # apply_curation moves or deletes ROM files — on a large run
-        # this can block for many seconds. Run on a worker thread so
-        # the window keeps redrawing; marshal results back via after(0).
-        cfg = load_config()
-        self._set_status(
-            f"Curating {sum(len(g.retire) for g in filtered)} file(s) "
-            f"({action})"
-        )
+        handle, list_file = tempfile.mkstemp(prefix="spindoctor-curate-", suffix=".txt")
+        with os.fdopen(handle, "w", encoding="utf-8-sig") as out:
+            out.write("\n".join(str(path) for path in files))
 
-        def _worker(filtered=filtered, cfg=cfg, system=system, action=action):
-            try:
-                return curate_mod.apply_curation(
-                    filtered, cfg, system, action=action,
-                ), None
-            except Exception as exc:  # noqa: BLE001 — surface in UI
-                return None, exc
+        # The window can close before the run ends.
+        atexit.register(Path(list_file).unlink, missing_ok=True)
 
-        self._file_job = "Removing duplicate games"
+        def done(_rc: int) -> None:
+            Path(list_file).unlink()
+            # What the window shows is no longer on disk.
+            if applying and win.winfo_exists():
+                win.destroy()
 
-        def _on_done(payload, exc):
-            self._file_job = ""
-            self._reload_changed_views()
-            if exc is not None:
-                self._set_status("Curate failed.")
-                self._report_action_error(
-                    "curate apply", "Curate failed", f"{type(exc).__name__}: {exc}",
-                )
-                return
-            result, manifest = payload
-            msg_parts = []
-            if result.archived:
-                msg_parts.append(f"{len(result.archived)} archived")
-            if result.deleted:
-                msg_parts.append(f"{len(result.deleted)} deleted")
-            if result.skipped:
-                msg_parts.append(f"{len(result.skipped)} skipped")
-            msg = ", ".join(msg_parts) or "nothing"
-            output_text = (
-                f"\n[curate] {system}: {msg}.\n"
-                f"  manifest: {manifest}\n" if manifest
-                else f"\n[curate] {system}: {msg}.\n"
-            )
-            self._append_output(output_text)
-            record = _RunRecord(
-                started_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                argv_str=f"curate apply {action} {system}",
-                dry_run=False,
-            )
-            record.append(output_text)
-            record.exit_code = 0
-            self._run_history.append(record)
-            self._refresh_logs_tab()
-            self._set_status(f"Curate done: {msg}.")
-            self._flash_status(
-                f"Curate done: {msg}. "
-                + (f"Manifest: {manifest} — reverse via Logs & Manifests "
-                   "viewer → Undo this run."
-                   if manifest
-                   else "No manifest written (delete leaves no undo).")
-            )
-            win.destroy()
-
-        def _run_in_thread():
-            payload, exc = _worker()
-            self._call_on_tk(_on_done, payload, exc)
-
-        threading.Thread(target=_run_in_thread, daemon=True).start()
+        if not self._run_cli("spindoctor", [*args, "--files-from", list_file], on_complete=done):
+            Path(list_file).unlink()
 
     def _cleanup_reset_cats(self) -> None:
         for key, _lbl, safe in _CLEANUP_CATEGORIES:
             var = self._cleanup_cat_vars.get(key)
             if var is not None:
-                var.set(safe)
+                var.set(safe and key not in _HAND_MADE_CATEGORIES)
+        self._cleanup_older_var.set("30")
 
     def _run_cleanup(self) -> None:
-        selected_safe   = [k for k, _l, s in _CLEANUP_CATEGORIES if s     and self._cleanup_cat_vars.get(k, self.tk.BooleanVar()).get()]
-        selected_unsafe = [k for k, _l, s in _CLEANUP_CATEGORIES if not s and self._cleanup_cat_vars.get(k, self.tk.BooleanVar()).get()]
-        selected = selected_safe + selected_unsafe
+        selected = [(key, label, safe and key not in _HAND_MADE_CATEGORIES)
+                    for key, label, safe in _CLEANUP_CATEGORIES
+                    if key in self._cleanup_cat_vars and self._cleanup_cat_vars[key].get()]
         if not selected:
             self._flash_validation(
                 "Check at least one category before running cleanup."
             )
             return
-        args = ["cleanup", "run"]
-        args += ["--include", ",".join(selected)]
-        if selected_unsafe:
+        lasting = [label for _key, label, safe in selected if not safe]
+        args = ["cleanup", "run", "--include", ",".join(key for key, _label, _safe in selected)]
+        if lasting:
             args.append("--include-unsafe")
         older = self._cleanup_older_var.get().strip()
-        if older and older != "0":
-            if not older.isdigit():
-                self._flash_validation(
-                    "Older-than must be a non-negative integer (days)."
-                )
-                return
+        if not (older.isascii() and older.isdigit()):
+            self._flash_validation("Older than must be a number of days. 0 means any age.")
+            return
+        if int(older):
             args += ["--older-than", older]
         if self._global_apply_var.get():
+            if lasting and not self.messagebox.askyesno(
+                "Delete what can't be rebuilt?",
+                "These are deleted for good, and nothing brings them back:\n\n"
+                + "\n".join(f"• {label}" for label in lasting)
+                + "\n\n" + (f"Only files older than {int(older)} days go." if int(older)
+                             else "Files of any age go.")
+                + " To see how many, turn off Apply changes and run this once.\n\nDelete them?",
+            ):
+                return
             args += ["--apply", "--yes"]
         self._run_cli("spindoctor", args)
 

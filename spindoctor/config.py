@@ -268,6 +268,9 @@ class Config:
     # Restored on next launch; empty list falls back to top-level
     # region_preferences. Action mode (archive/delete) is NOT persisted.
     gui_curate_regions: list[str] = field(default_factory=list)
+    # Files `curate` leaves alone, by system: unticked in the GUI's preview of
+    # duplicates. Names only, so a move of the ROM folder changes nothing.
+    curate_keep_files: dict[str, list[str]] = field(default_factory=dict)
     # Last picked subset of systems for the Metadata & Media tab's
     # multi-system fetch-meta selector. Restored on next launch.
     gui_meta_subset: list[str] = field(default_factory=list)
@@ -431,9 +434,15 @@ class Config:
     # ── ignore list helpers ────────────────────────────────────────────────────
 
     def is_ignored(self, rom_name: str, system_name: str) -> bool:
-        global_list = self.ignore_lists.get("_global", [])
-        system_list = self.ignore_lists.get(system_name, [])
-        return rom_name in global_list or rom_name in system_list
+        # Windows, RocketLauncher and HyperSpin don't tell capitals apart.
+        name = rom_name.casefold()
+        return any(name == ignored.casefold()
+                   for key in ("_global", system_name) for ignored in self.ignore_lists.get(key, []))
+
+    def ignored_names(self, system_name: str) -> set[str]:
+        """The names :meth:`is_ignored` says yes to, lower-cased, for a caller
+        with a whole wheel to check."""
+        return {name.casefold() for key in ("_global", system_name) for name in self.ignore_lists.get(key, [])}
 
     def add_ignore(self, rom_name: str, system_name: str) -> None:
         if system_name not in self.ignore_lists:
@@ -443,10 +452,10 @@ class Config:
 
     def remove_ignore(self, rom_name: str, system_name: str) -> bool:
         lst = self.ignore_lists.get(system_name, [])
-        if rom_name in lst:
-            lst.remove(rom_name)
-            return True
-        return False
+        kept = [name for name in lst if name.casefold() != rom_name.casefold()]
+        removed = len(kept) < len(lst)
+        lst[:] = kept
+        return removed
 
     # ── lightgun helpers ───────────────────────────────────────────────────────
 
