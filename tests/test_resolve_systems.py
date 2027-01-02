@@ -78,6 +78,38 @@ def test_resolve_systems_all_filters_synthetic(tmp_path, monkeypatch):
     assert "Main Menu" not in result
 
 
+@pytest.mark.parametrize("command", [["fetch-meta", "--all-games"], ["fetch-media"], ["update-db", "--remove-orphans"]])
+def test_games_are_looked_up_and_removed_only_on_systems_with_their_own(
+    isolated_config, tmp_path, monkeypatch, command,
+):
+    """A merged wheel has no ROM folder: update-db took every game off it, and
+    its games and the Toolkit's tools were looked up online."""
+    from types import SimpleNamespace
+
+    from spindoctor import scraper
+    from spindoctor.config import save_config
+    from spindoctor.database import load_database
+    from tests.helpers import build_nes_library
+
+    cfg = build_nes_library(tmp_path)
+    save_config(cfg)
+    for name in ("My Mix", "Toolkit"):
+        folder = cfg.databases_dir / name
+        folder.mkdir()
+        (folder / f"{name}.xml").write_text(
+            '<menu><game name="tool"><description>Tool</description></game></menu>', encoding="utf-8")
+    (cfg.databases_dir / "My Mix" / ".spindoctor-synthetic").touch()
+    asked = set()
+    monkeypatch.setattr(scraper, "build_client", lambda *_a, **_k: SimpleNamespace(
+        fetch_with_search=lambda _game, system, **_k: asked.add(system) or []))
+
+    result = CliRunner().invoke(cli, [*command, "--all", "--apply"])
+
+    assert "Skipping synthetic wheel(s): My Mix, Toolkit." in " ".join(result.output.split())
+    assert asked <= {"nes"} and bool(asked) is (command[0] != "update-db")
+    assert list(load_database("My Mix", cfg.databases_dir).games()) == ["tool"]
+
+
 def test_media_scan_all_still_matches_wheel_logos(tmp_path, monkeypatch):
     hs, rl, cfg_file = _build_layout(tmp_path, ["MAME"])
     monkeypatch.setenv("HOME", str(tmp_path))

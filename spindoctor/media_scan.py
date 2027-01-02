@@ -16,13 +16,14 @@ can be undone with ``--undo``.
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
 import shutil
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Callable, Iterable, Optional
 
 from . import mediafiles
 from .config import CONFIG_DIR, Config, MEDIA_TYPES
@@ -680,6 +681,65 @@ def _in_slot(entry: dict) -> str:
     return "changed" if content or action == "restore-backup" else "unknown"
 
 
+def _taken(path: Path, backup: Path) -> bool:
+    """Whether another file than *backup* is at *path*."""
+    return (path.exists() or path.is_symlink()) and not _holds(path, _content(backup))
+
+
+def _newer_imports(manifest_path: Path) -> Callable[[Path], str]:
+    """A function that names the import, made after the one in *manifest_path*,
+    whose file is at a path now (its record's name, or ``""``)."""
+    def place(path) -> str:
+        return os.path.normcase(os.path.normpath(str(path)))
+
+    @functools.lru_cache(maxsize=None)
+    def later() -> dict:
+        found: dict[str, list] = {}
+        manifests = list_manifests(manifest_path.parent)
+        for other in reversed(manifests[manifests.index(manifest_path) + 1:] if manifest_path in manifests else []):
+            try:
+                for entry in json.loads(other.read_text(encoding="utf-8")).get("imports", []):
+                    if entry["src"]:
+                        found.setdefault(place(entry["dest"]), []).append((other.name, entry))
+            except (OSError, ValueError, AttributeError, KeyError, TypeError):
+                continue
+        return found
+
+    return lambda path: next((name for name, entry in later().get(place(path), ())
+                              if _in_slot(entry) == "imported"), "")
+
+
+def _slot_state(entry: dict, newer_import: Callable[[Path], str]) -> tuple[str, str]:
+    """:func:`_in_slot`, and the newer import whose file is there (see
+    :func:`_newer_imports`), if that is why it is ``"changed"``."""
+    there = _in_slot(entry)
+    # An older record can take a newer import's file for its own.
+    unsure = there == "changed" or (there in ("imported", "unknown") and not entry.get("content"))
+    newer = newer_import(Path(entry["dest"])) if unsure else ""
+    return ("changed" if newer else there), newer
+
+
+def can_undo(manifest_path: Path) -> bool:
+    """Whether :func:`undo_import` would do something: not when an earlier
+    undo only left files alone that are still changed."""
+    newer_import = _newer_imports(manifest_path)
+
+    def stays(entry: dict) -> bool:
+        there, _newer = _slot_state(entry, newer_import)
+        if there == "gone" and entry.get("action") == "move":
+            return True     # no file to move back
+        if there == "restored" or (there == "gone" and not entry.get("backup")):
+            # Only files it replaced under another name can be left to put back.
+            return any(_taken(Path(r["path"]), Path(r["backup"])) for r in entry.get("also_replaced") or ())
+        return there == "changed"
+
+    try:
+        entries = json.loads(manifest_path.read_text(encoding="utf-8")).get("imports")
+        return not entries or any(not (entry.get("left_alone") and stays(entry)) for entry in entries)
+    except (OSError, ValueError, AttributeError, KeyError, TypeError):
+        return True     # the undo says what is wrong with it
+
+
 def changed_since_import(entry: dict) -> bool:
     """Whether :func:`undo_import` would leave the file at *entry*'s
     destination alone: it isn't the one the import put there."""
@@ -697,8 +757,10 @@ def undo_import(manifest_path: Path) -> dict:
     replaced, under its own name or another (``also_replaced``), come back.
 
     A file that took the imported one's place since, or was changed, is left
-    alone, and its path is in ``summary["kept"]``.  A file the record can't
-    tell from the imported one is taken out but never deleted.  Such a file,
+    alone, and its path is in ``summary["kept"]``.  It stays in the record, so
+    it can be undone once a newer import is, or the imported file is back.
+    A file the record can't tell from the imported one is taken out but never
+    deleted.  Such a file,
     and one the import replaced that can't come back because its place is
     taken, go to ``<manifest>.kept`` beside the manifest.  ``summary["notes"]``
     says all of it; both keys are only there when there is something to say.
@@ -707,6 +769,7 @@ def undo_import(manifest_path: Path) -> dict:
     summary: dict = {"reverted": 0, "errors": []}
     completed = set()
     kept_dir = manifest_path.with_suffix(".kept")
+    newer_import = _newer_imports(manifest_path)
     set_aside = moved_back = 0
 
     def note(text: str) -> None:
@@ -717,15 +780,31 @@ def undo_import(manifest_path: Path) -> dict:
         folder.mkdir(parents=True, exist_ok=True)
         return unique_path(folder / path.name)
 
+    def leave(entry: dict, path: Path, backup: Optional[Path], newer: str) -> None:
+        """Say that *path* stays as it is, with a copy of its *backup* aside
+        unless undoing the *newer* import first brings its place back."""
+        entry["left_alone"] = True
+        if newer:
+            note(f"left alone, as a newer import put another file there: {path}. "
+                 f"Undo {newer} first, then this import again.")
+            return
+        where = ""
+        if backup is not None:
+            copies = entry.setdefault("kept", {})
+            place = Path(copies.get(str(path)) or "")
+            if not (place.is_file() or place.is_symlink()):
+                place = keep_place(entry, path)
+                shutil.copy2(backup, place, follow_symlinks=False)
+                copies[str(path)] = str(place)
+            where = f" (a copy of the file the import replaced is in {place})"
+        note(f"left alone, as it was changed or replaced since the import: {path}{where}")
+
     def put_back(entry: dict, backup: Path, path: Path) -> None:
         """*backup* at *path* again, unless another file is there now."""
-        if (path.exists() or path.is_symlink()) and not _holds(path, _content(backup)):
-            place = keep_place(entry, path)
-            shutil.copy2(backup, place, follow_symlinks=False)
-            note(f"left alone, as it was changed or replaced since the import: {path} "
-                 f"(the file the import replaced is now {place})")
-            return
-        copy_replace(backup, path, follow_symlinks=False)
+        if _taken(path, backup):
+            leave(entry, path, backup, newer_import(path))
+        else:
+            copy_replace(backup, path, follow_symlinks=False)
 
     entries = list(undo_entries(data, "imports", completed, summary["errors"]))
     folder_lists: dict[Path, list[Path]] = {}   # as in import_media
@@ -741,16 +820,13 @@ def undo_import(manifest_path: Path) -> dict:
             for _other, copy in others:
                 if not (copy.exists() or copy.is_symlink()):
                     raise FileNotFoundError(f"missing import backup: {copy}")
-            there = _in_slot(entry)
+            there, newer = _slot_state(entry, newer_import)
+            entry.pop("left_alone", None)
             if there == "changed":
-                if backup is None:
-                    note(f"left alone, as it was changed or replaced since the import: {dest}")
-                else:
-                    put_back(entry, backup, dest)
-                for other, copy in others:
+                leave(entry, dest, backup, newer)
+                for other, copy in others if not newer else ():
                     put_back(entry, copy, other)
                 summary.setdefault("kept", []).append(dest)
-                completed.add(entry["dest"])
                 continue
             if action == "move" and there != "restored":
                 if there == "gone":
@@ -778,6 +854,7 @@ def undo_import(manifest_path: Path) -> dict:
             for other, copy in others:
                 put_back(entry, copy, other)
         except OSError as e:
+            entry.pop("left_alone", None)
             summary["errors"].append(f"could not revert {dest}: {e}")
             continue
         if "placeholders" in entry:
@@ -789,10 +866,12 @@ def undo_import(manifest_path: Path) -> dict:
             try:
                 relist(dest, entry["placeholders"], lists)
             except OSError as e:
+                entry.pop("left_alone", None)
                 summary["errors"].append(f"could not put {dest.name} back in its stand-in list: {e}")
                 continue
         summary["reverted"] += 1
-        completed.add(entry["dest"])
+        if not entry.get("left_alone"):
+            completed.add(entry["dest"])
     if set_aside or moved_back:
         why = ("The import's record doesn't say what it put in (an older SpinDoctor made it, or the import "
                "stopped halfway), so undo can't tell whether a file was replaced since: ")
@@ -801,8 +880,9 @@ def undo_import(manifest_path: Path) -> dict:
                  "Delete that folder once nothing in it is missed.")
         if moved_back:
             note(f"{why}{moved_back} file(s) it couldn't check were moved back to where the import took them from.")
-    finish_undo(manifest_path, data, "imports", completed, summary["errors"])
-    if not summary["errors"]:
+    left_alone = any(entry.get("left_alone") for entry in entries)
+    finish_undo(manifest_path, data, "imports", completed, summary["errors"], left_alone)
+    if not summary["errors"] and not left_alone:
         backup_dir = manifest_path.with_suffix(".files")
         if backup_dir.is_dir():
             try:
@@ -820,8 +900,8 @@ def list_manifests(manifest_dir: Optional[Path] = None) -> list[Path]:
 
 
 def find_latest_manifest(manifest_dir: Optional[Path] = None) -> Optional[Path]:
-    manifests = list_manifests(manifest_dir)
-    return manifests[-1] if manifests else None
+    """The newest import that undo can do something for."""
+    return next((m for m in reversed(list_manifests(manifest_dir)) if can_undo(m)), None)
 
 
 # ─── CSV reporting ────────────────────────────────────────────────────────────

@@ -38,7 +38,7 @@ Do not bulk-delete `.spindoctor` to clear a cache.
 | `media_imports/` | Local media import, and generated media that was put in. A `.kept` folder holds files an undo set aside: delete it once you miss nothing in it |
 | `play-times/` | Files `play-times --apply` changed, as they were: one folder per run |
 | `rocketlauncher-settings/` | Good copy of `RocketLauncher.ini`, and files `rl-settings --restore` replaced |
-| `themes/` | Theme-swap manifests and overwritten-file backups |
+| `themes/` | Theme-swap manifests and overwritten-file backups. A `manifest.kept` folder holds copies of the originals of files an undo left alone because you changed them: delete it once you miss nothing in it |
 | `tests/` | Launch-test and recording runs, and the active recovery journal |
 
 Misplaced-file manifests live at the ROM root; restructure manifests live in

@@ -138,6 +138,16 @@ def test_apply_changes_only_the_fields_text(cab):
     assert (games["Crossing Acheron"].year, games["Crossing Acheron"].genre) == ("1994", "")
 
 
+def test_one_game_can_be_edited_alone(cab):
+    """The app's picked game: a bulk edit changed every game of the system."""
+    for name in ("DOOM II", "Nope"):
+        result = _run("--game", name, "--set", "rating=5", "--apply")
+        assert result.exit_code == (1 if name == "Nope" else 0), result.output
+    assert [n for n, g in _games(cab["xml"]).items() if g.rating == "5"] == ["Doom II"]
+    result = _run("--game", "Doom II", "--filter", "genre=Puzzle", "--set", "rating=4", "--apply")
+    assert "No games match" in result.output and _games(cab["xml"])["Doom II"].rating == "5"
+
+
 def test_a_second_run_finds_nothing_to_change(cab):
     csv = _csv(cab, CSV)
     _run("--from-csv", csv, "--apply")

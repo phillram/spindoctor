@@ -39,6 +39,13 @@ def synthetic_names(config):
     return names
 
 
+def systems_with_games(config, systems):
+    """*systems* without the Main Menu and the wheels SpinDoctor makes: what
+    those list are wheels, tools, or games of the other systems."""
+    made = {name.casefold() for name in (*synthetic_names(config), "Toolkit", "Main Menu")}
+    return [s for s in systems if s.casefold() not in made]
+
+
 def refresh_ledblinky_profiles(config, name, dry_run=False) -> Optional[Tuple[bool, str]]:
     """Copy each game's LEDBlinky profile to the rebuilt wheel *name*.
 

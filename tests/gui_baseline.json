@@ -3420,7 +3420,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor generate-config --apply"
+      "run": "spindoctor generate-config --system \"Nintendo Entertainment System\" --no-main-menu --apply"
      }
     ],
     "outcome": "command"
@@ -3429,7 +3429,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor generate-config"
+      "run": "spindoctor generate-config --system \"Nintendo Entertainment System\" --no-main-menu"
      }
     ],
     "outcome": "command"
@@ -5723,11 +5723,11 @@
    "run": "spindoctor theme-apply \"<CAB>/Staging\" --apply"
   },
   "theme-apply <SOURCE_DIR> --systems \"<SYSTEM1,SYSTEM2>\" --apply": {
-   "exit": 0,
+   "exit": 1,
    "run": "spindoctor theme-apply \"<CAB>/Staging\" --systems \"Nintendo Entertainment System,MAME\" --apply"
   },
   "theme-apply <SOURCE_DIR> --target frontend --apply": {
-   "exit": 0,
+   "exit": 1,
    "run": "spindoctor theme-apply \"<CAB>/Staging\" --target frontend --apply"
   },
   "theme-fill --all": {

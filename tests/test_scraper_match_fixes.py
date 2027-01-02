@@ -9,6 +9,8 @@ cleaned-up name ``search()`` already used.
 """
 from __future__ import annotations
 
+import pytest
+
 from spindoctor.scraper import ScreenScraperClient, TheGamesDBClient
 
 
@@ -104,6 +106,44 @@ def test_search_backfills_media_via_fetch_by_id_when_top_result_is_empty(monkeyp
     # Exactly one backfill call, for the highest-scoring candidate only —
     # not one per search result, and not for a lower-scoring match.
     assert fetched_ids == ["5775"]
+
+
+@pytest.mark.parametrize("system, marked", [("MAME", True), ("My Wheel", False)])
+@pytest.mark.parametrize("source", ["alone", "combined", "chained"])
+def test_a_hit_for_the_rom_file_name_is_marked(tmp_path, monkeypatch, source, system, marked):
+    """Its title can look nothing like a MAME set name, so the score can't
+    say that it is the game. Without a system it can be another one's."""
+    import types
+
+    from spindoctor.scraper import ChainedMetadataClient, CombinedMetadataClient, MetadataCache
+
+    cache = MetadataCache(root=tmp_path / "cache")
+    ss = _ss_client()
+    monkeypatch.setattr(ss._limiter, "wait", lambda: None)
+    game = {"id": "77", "noms": [{"langue": "en", "text": "The King of Brawlers '97"}]}
+    wheel = {"type": "wheel-hd", "url": "https://ss/wheel.png", "region": "us"}
+    ss._session = types.SimpleNamespace(get=lambda url, params=None, timeout=None: _FakeResp(
+        {"response": {"jeux": [game, {"id": "78", "noms": [{"langue": "en", "text": "Kobold"}]}]}}
+        if "jeuRecherche" in url else {"response": {"jeu": {**game, "medias": [wheel]}}}))
+    client = ss
+    if source == "alone":
+        ss._cache = cache
+    elif source == "combined":
+        other = types.SimpleNamespace(fetch=lambda *_a: None, search=lambda *_a: [])
+        client = CombinedMetadataClient(ss, other, cache=cache)
+    else:
+        ss._cache = cache
+        client = ChainedMetadataClient([ss])
+
+    asked = client.fetch_with_search("kob97", system, threshold=.8)
+    monkeypatch.setattr(ss, "_session", None)       # what follows is from the cache
+    cached = client.fetch_with_search("kob97", system, threshold=.1)
+
+    for results in (asked, cached):
+        assert sorted(m.source_id for m in results) == ["77", "78"]
+        assert [m.source_id for m in results if m.by_file_name] == (["77"] if marked else [])
+    if marked:      # the search lists the game without its media
+        assert next(m for m in asked if m.by_file_name).wheel_url == "https://ss/wheel.png"
 
 
 def test_search_does_not_backfill_when_top_result_already_has_media():

@@ -427,12 +427,12 @@ def test_matching_lists_each_slot_folder_once(isolated_config, tmp_path, monkeyp
 
 # ─── undo and files changed since the import ──────────────────────────────────
 
-def _undo_cli():
+def _undo_cli(*args):
     from click.testing import CliRunner
 
     from spindoctor.cli import cli
 
-    result = CliRunner().invoke(cli, ["media-scan", "--undo"])
+    result = CliRunner().invoke(cli, ["media-scan", "--undo", *args])
     assert result.exit_code == 0, result.output
     return " ".join(result.output.split())
 
@@ -466,7 +466,61 @@ def test_undo_leaves_files_changed_since_the_import(isolated_config, tmp_path, m
     assert slots["Luigi"].read_bytes() == b"a better Luigi"
     assert _kept(manifest) == {"Luigi.png": PNG + b"existing"}      # the one the import replaced
     assert not slots["Sonic"].exists() and (src / "Snaps" / "Sonic.png").exists()
-    assert not manifest.exists()        # undone, so the next --undo takes the import before it
+    # Nothing more to undo, so the next --undo takes the import before it. But
+    # what was left alone can still be undone, once the imported file is back.
+    assert media_scan_mod.find_latest_manifest() is None
+    assert "reverted 0 import(s)" in _undo_cli("--manifest", manifest.name)
+    assert _kept(manifest) == {"Luigi.png": PNG + b"existing"}
+    slots["Luigi"].write_bytes(b"luigi-wheel")
+    assert "reverted 1 import(s)" in _undo_cli()
+    assert slots["Luigi"].read_bytes() == PNG + b"existing"
+    slots["Mario"].unlink()
+    if action == "copy":
+        _undo_cli()
+        assert not manifest.exists() and not manifest.with_suffix(".files").exists()
+    else:       # the file to move back is gone: no undo can do more
+        assert media_scan_mod.find_latest_manifest() is None
+
+
+def test_an_undo_that_fails_after_it_left_a_file_alone_is_offered_again(isolated_config, tmp_path, monkeypatch):
+    _src, slots, manifest = _import_three(tmp_path, monkeypatch)
+    slots["Luigi"].write_bytes(b"a better Luigi")
+    _undo_cli()
+    assert media_scan_mod.find_latest_manifest() is None
+    slots["Luigi"].write_bytes(b"luigi-wheel")
+    held = manifest.with_suffix(".files")
+    held.rename(held.with_suffix(".away"))
+    assert media_scan_mod.undo_import(manifest)["errors"]
+    slots["Luigi"].write_bytes(b"a better Luigi")
+    assert media_scan_mod.find_latest_manifest() == manifest
+
+
+@pytest.mark.parametrize("old_record", [False, True])
+@pytest.mark.parametrize("action", ["copy", "move"])
+def test_undoing_the_older_import_first_uses_nothing_up(isolated_config, tmp_path, monkeypatch, action, old_record):
+    import json
+
+    src, slots, first = _import_three(tmp_path, monkeypatch, action)
+    if old_record:
+        data = json.loads(first.read_text(encoding="utf-8"))
+        for entry in data["imports"]:
+            del entry["content"]
+        first.write_text(json.dumps(data), encoding="utf-8")
+    cfg = Config(hyperspin_dir=str(tmp_path / "hs"), roms_dir=str(tmp_path / "roms"))
+    newer = tmp_path / "newer" / "Wheels"
+    _write_bytes(newer / "Luigi.png", b"the newest Luigi")
+    report = match_to_database(scan_local_media(newer.parent), "nes", cfg)
+    second = import_media(report, cfg, overwrite=True, include_replacements=True).manifest_path
+
+    out = _undo_cli("--manifest", first.name)
+
+    assert f"Undo {second.name} first" in out and slots["Luigi"].read_bytes() == b"the newest Luigi"
+    assert media_scan_mod.find_latest_manifest() == second
+    _undo_cli()
+    assert slots["Luigi"].read_bytes() == b"luigi-wheel"
+    _undo_cli()
+    assert slots["Luigi"].read_bytes() == PNG + b"existing"
+    assert not first.exists() and not second.exists()
 
 
 @pytest.mark.parametrize("action", ["copy", "move"])

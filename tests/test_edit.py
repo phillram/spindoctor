@@ -17,7 +17,7 @@ from tests.helpers import build_nes_library
 
 import spindoctor.edit as edit_mod
 from spindoctor.cli import cli
-from spindoctor.config import Config
+from spindoctor.config import Config, save_config
 from spindoctor.database import GameEntry, HyperspinDatabase
 from spindoctor.edit import (
     EditChange, apply_batch_edit, apply_rename, build_filter,
@@ -329,6 +329,173 @@ def test_apply_clone_undo_removes_only_copies(isolated_config, tmp_path):
     games = {g.name: g for g in find_matching_games(cfg, build_filter("nes", []))}
     assert "mario" in games
     assert "mario (Hack)" not in games
+
+
+def _edit_entry(cfg, name, **fields):
+    db = database.load_database("nes", cfg.databases_dir)
+    for field, value in fields.items():
+        setattr(db.get(name), field, value)
+    db.save()
+
+
+def _undo(command, manifest, done=True):
+    result = CliRunner().invoke(cli, [command, "--undo", str(manifest)])
+    assert result.exit_code == 0 and manifest.exists() != done, result.output
+    return " ".join(result.output.split())
+
+
+@pytest.mark.parametrize("title", ["", "Mario 1"])
+@pytest.mark.parametrize("edited", [{}, {"description": "My title"}])
+def test_rename_undo_keeps_what_was_edited_since(isolated_config, tmp_path, title, edited):
+    cfg = build_nes_library(tmp_path)
+    before = database.load_database("nes", cfg.databases_dir).get("mario")
+    _, manifest = apply_rename(plan_rename(cfg, "nes", "mario", "renamed", new_display_name=title), cfg)
+    edited = {**edited, "genre": "Puzzle", "rating": "5"}
+    _edit_entry(cfg, "renamed", **edited)
+
+    out = _undo("rename", manifest)
+
+    after = database.load_database("nes", cfg.databases_dir)
+    assert after.get("renamed") is None
+    assert after.get("mario") == edit.replace(before, **edited)
+    assert all(f"{field} {value!r}" in out for field, value in edited.items())
+    assert ("description" in out) == ("description" in edited)
+
+
+def test_rename_undo_brings_the_letter_jump_marker_back(isolated_config, tmp_path):
+    """The rename took it off, as the new title starts with another letter."""
+    cfg = build_nes_library(tmp_path)
+    xml = cfg.databases_dir / "nes" / "nes.xml"
+    xml.write_text(xml.read_text(encoding="utf-8").replace(
+        '<game name="mario"', '<game name="mario" index="true" image="s"'), encoding="utf-8")
+    _, manifest = apply_rename(plan_rename(cfg, "nes", "mario", "bros", new_display_name="Bros"), cfg)
+    assert 'index="true"' not in xml.read_text(encoding="utf-8")
+    _undo("rename", manifest)
+    assert '<game name="mario" index="true" image="s">' in xml.read_text(encoding="utf-8")
+
+
+def test_rename_undo_leaves_a_new_entry_with_the_old_name(isolated_config, tmp_path):
+    cfg = build_nes_library(tmp_path)
+    _, manifest = apply_rename(plan_rename(cfg, "nes", "mario", "renamed"), cfg)
+    db = database.load_database("nes", cfg.databases_dir)
+    db.upsert_game(GameEntry(name="mario", description="A new one"))
+    db.save()
+
+    result = CliRunner().invoke(cli, ["rename", "--undo", str(manifest)])
+
+    assert result.exit_code == 1 and "new entry named 'mario'" in result.output
+    after = database.load_database("nes", cfg.databases_dir)
+    assert after.get("mario").description == "A new one" and after.get("renamed") is not None
+
+
+def _clone_with_sheet_and_launcher(tmp_path):
+    """A clone of mario with a ROM, a disc sheet, a wheel, and a launcher file."""
+    cfg = build_nes_library(tmp_path)
+    cfg.rocketlauncher_dir = str(tmp_path / "rl")
+    save_config(cfg)
+    (Path(cfg.roms_dir) / "nes" / "mario.cue").write_text('FILE "mario.nes" BINARY\n', encoding="utf-8")
+    ini = tmp_path / "rl" / "Modules" / "PCLauncher" / "nes" / "mario.ini"
+    ini.parent.mkdir(parents=True)
+    ini.write_text("[mario]\nApplication=x.exe\n", encoding="utf-8")
+    _, manifest = apply_rename(plan_rename(cfg, "nes", "mario", "hack", clone=True), cfg)
+    copies = {"rom": Path(cfg.roms_dir) / "nes" / "hack.nes", "sheet": Path(cfg.roms_dir) / "nes" / "hack.cue",
+              "launcher": ini.with_name("hack.ini"), "wheel": cfg.media_dir / "nes" / "Images" / "Wheel" / "hack.png"}
+    assert all(p.exists() for p in copies.values())
+    return cfg, manifest, copies
+
+
+def _in_wheel(cfg, name):
+    return database.load_database("nes", cfg.databases_dir).get(name) is not None
+
+
+@pytest.mark.parametrize("gone", [False, True])
+@pytest.mark.parametrize("changed", ["rom", "sheet", "launcher"])
+def test_clone_undo_keeps_the_whole_game_when_a_game_file_was_changed(isolated_config, tmp_path, changed, gone):
+    cfg, manifest, copies = _clone_with_sheet_and_launcher(tmp_path)
+    was = copies[changed].read_bytes()
+    copies[changed].write_bytes(b"patched")
+
+    out = _undo("clone", manifest, done=False)
+
+    assert copies[changed].name in out and "reverted 0 change(s)" in out
+    assert all(p.exists() for p in copies.values()) and _in_wheel(cfg, "hack")
+    if gone:
+        copies[changed].unlink()
+    else:
+        copies[changed].write_bytes(was)
+    _undo("clone", manifest)
+    assert not any(p.exists() for p in copies.values()) and not _in_wheel(cfg, "hack")
+
+
+def test_clone_undo_keeps_only_the_media_that_was_changed(isolated_config, tmp_path):
+    cfg, manifest, copies = _clone_with_sheet_and_launcher(tmp_path)
+    was = copies["wheel"].read_bytes()
+    copies["wheel"].write_bytes(b"my own")
+    _edit_entry(cfg, "hack", genre="Puzzle")
+
+    out = _undo("clone", manifest, done=False)
+
+    assert "hack.png" in out and "genre 'Puzzle'" in out
+    assert [k for k, p in copies.items() if p.exists()] == ["wheel"] and not _in_wheel(cfg, "hack")
+    # A new game of that name since isn't the clone.
+    db = database.load_database("nes", cfg.databases_dir)
+    db.upsert_game(GameEntry(name="hack", description="Another game"))
+    db.save()
+    copies["wheel"].write_bytes(was)
+    _undo("clone", manifest)
+    assert not copies["wheel"].exists() and _in_wheel(cfg, "hack")
+
+
+@pytest.mark.parametrize("changed", ["nes/mario.nes", "nes/Images/Wheel/mario.png"])
+@pytest.mark.parametrize("gone", [False, True])
+def test_clone_undo_goes_ahead_when_only_the_original_was_changed(isolated_config, tmp_path, changed, gone):
+    """A better dump of the original made the untouched clone count as changed."""
+    cfg, manifest, copies = _clone_with_sheet_and_launcher(tmp_path)
+    original = next(p for p in (Path(cfg.roms_dir) / changed, cfg.media_dir / changed) if p.exists())
+    original.unlink()
+    if not gone:
+        original.write_bytes(b"another one")
+    _undo("clone", manifest)
+    assert not any(p.exists() for p in copies.values()) and not _in_wheel(cfg, "hack")
+    assert original.exists() is not gone and _in_wheel(cfg, "mario")
+
+
+def test_clone_undo_keeps_its_record_while_the_games_folder_is_away(isolated_config, tmp_path):
+    """Its copies aren't deleted then: the drive the folder leads to is unplugged."""
+    cfg, manifest, copies = _clone_with_sheet_and_launcher(tmp_path)
+    roms = Path(cfg.roms_dir) / "nes"
+    roms.rename(roms.with_name("unplugged"))
+    result = CliRunner().invoke(cli, ["clone", "--undo", str(manifest)])
+    assert result.exit_code == 1 and manifest.exists() and _in_wheel(cfg, "hack")
+    roms.with_name("unplugged").rename(roms)
+    _undo("clone", manifest)
+    assert not any(p.exists() for p in copies.values())
+
+
+def test_undo_of_an_older_clone_waits_for_the_undo_of_a_rename_of_the_original(isolated_config, tmp_path):
+    """Its record doesn't say what the copies were like."""
+    cfg, manifest, copies = _clone_with_sheet_and_launcher(tmp_path)
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    for entry in data["moves"]:
+        del entry["made"]
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    _, rename = apply_rename(plan_rename(cfg, "nes", "mario", "renamed"), cfg)
+    assert "undo that first" in _undo("clone", manifest, done=False)
+    assert all(p.exists() for p in copies.values()) and _in_wheel(cfg, "hack")
+    _undo("rename", rename)
+    _undo("clone", manifest)
+    assert not any(p.exists() for p in copies.values()) and not _in_wheel(cfg, "hack")
+
+
+def test_clone_undo_deletes_a_copy_the_clone_was_stopped_in(isolated_config, tmp_path):
+    """Half a file isn't the same as the original either, but nobody changed it."""
+    cfg, manifest, copies = _clone_with_sheet_and_launcher(tmp_path)
+    copies["rom"].write_bytes(b"")
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data["pending"] = [str(copies["rom"])]
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    _undo("clone", manifest)
+    assert not any(p.exists() for p in copies.values())
 
 
 _CUE = ('FILE "{0}" BINARY\r\n  TRACK 01 MODE2/2352\r\n    INDEX 01 00:00:00\r\n'

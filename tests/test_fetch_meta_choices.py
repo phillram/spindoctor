@@ -163,6 +163,42 @@ def test_fetch_media_uses_the_match_threshold(
     assert bool(urls) is accepted
 
 
+@pytest.mark.parametrize("description, by_file_name, accepted", [
+    ("sf2", False, False), ("Street Fighter II", False, True), ("sf2", True, True)])
+@pytest.mark.parametrize("command", ["fetch-meta", "fetch-media"])
+def test_auto_best_leaves_out_a_match_that_is_nothing_like_the_game(
+    isolated_config, tmp_path, monkeypatch, command, description, by_file_name, accepted,
+):
+    """Any best match was taken, also one of 0%. A MAME name looks like no
+    title, so the game's own title in the database counts too, and a hit for
+    the ROM's file name is the game, whatever a text search found."""
+    cfg = build_nes_library(tmp_path)
+    monkeypatch.setattr(matcher, "CACHE_DIR", tmp_path / "decisions")
+    db = load_database("nes", cfg.databases_dir)
+    db.upsert_game(GameEntry(name="sf2", description=description))
+    db.save()
+    best = GameMetadata(name="Street Fighter II: The World Warrior", source_id="1", match_score=.11,
+                        genre="Fighting", wheel_url="https://example.invalid/sf2.png", by_file_name=by_file_name)
+    found = [GameMetadata(name="SF2000", source_id="2", match_score=.3), best] if by_file_name else [best]
+    monkeypatch.setattr(scraper, "build_client", lambda *args, **kwargs: SimpleNamespace(
+        fetch_with_search=lambda *args, **kwargs: found))
+    queued = []
+    _fake_downloads(monkeypatch, queued)
+
+    result = CliRunner().invoke(cli, [command, "--system", "nes", "--game", "sf2", "--auto-best", "--apply"]
+                                + (["--types", "wheel"] if command == "fetch-media" else []))
+
+    assert result.exit_code == 0, result.output
+    if command == "fetch-meta":
+        changed = load_database("nes", cfg.databases_dir).games()["sf2"].genre == "Fighting"
+    else:
+        changed = ("sf2", "wheel") in queued
+    assert changed is accepted
+    assert ("are left out" in result.output) is not accepted
+    how = ", found by its file name" if by_file_name else ""
+    assert f"sf2 → Street Fighter II: The World Warrior (11%{how})" in " ".join(result.output.split())
+
+
 def test_a_lone_unsure_match_is_asked_about(tmp_path, monkeypatch):
     monkeypatch.setattr(matcher, "CACHE_DIR", tmp_path)
     only = GameMetadata(name="Something else", source_id="1", match_score=.3)
@@ -196,6 +232,28 @@ def test_fetch_meta_lists_the_values_it_replaces(isolated_config, tmp_path, monk
     assert "genre:" not in result.output and "rating:" not in result.output
     mario = load_database("nes", cfg.databases_dir).games()["mario"]
     assert (mario.year, mario.rating) == (("1999", "4") if apply_changes else ("1985", ""))
+
+
+def test_fetch_meta_fills_only_the_empty_fields(isolated_config, tmp_path, monkeypatch):
+    """One empty field was enough to replace every other value of a game."""
+    cfg = build_nes_library(tmp_path)
+    db = load_database("nes", cfg.databases_dir)
+    db.upsert_game(GameEntry(name="mine", description="Mine", year="1985", manufacturer="Me"))
+    db.save()
+    _found(monkeypatch, year="1999", genre="Platformer", manufacturer="Other")
+    args = ["fetch-meta", "--system", "nes", "--auto-best", "--apply"]
+
+    preview = CliRunner().invoke(cli, [*args[:-1], "--game", "mine"])
+    assert "→ 'mine' (genre Platformer)" in preview.output      # not what the source has for the others
+    result = CliRunner().invoke(cli, [*args, "--game", "mine"])
+
+    assert result.exit_code == 0 and "replaced" not in result.output, result.output
+    mine = load_database("nes", cfg.databases_dir).games()["mine"]
+    assert (mine.year, mine.manufacturer, mine.genre) == ("1985", "Me", "Platformer")
+
+    result = CliRunner().invoke(cli, [*args, "--game", "mine"])     # complete by now
+    assert result.exit_code == 0 and "add --all-games" in result.output
+    assert load_database("nes", cfg.databases_dir).games()["mine"].year == "1985"
 
 
 @pytest.mark.parametrize("command", [

@@ -1549,26 +1549,30 @@ def put_in_many(config: Config, plans: list[tuple[Stage, list[PutIn]]], *, manif
     return result
 
 
+def is_put_in(manifest: Path) -> bool:
+    """Whether ``put_in`` wrote this import manifest."""
+    try:
+        label = json.loads(manifest.read_text(encoding="utf-8")).get("label", "")
+    except (OSError, ValueError, AttributeError):
+        return False
+    return str(label).startswith("generate-media")
+
+
 def last_put_in(manifest_dir: Optional[Path] = None) -> Optional[Path]:
-    """The newest import manifest ``put_in`` wrote."""
-    from .media_scan import list_manifests
+    """The newest import manifest ``put_in`` wrote that undo can do something for."""
+    from .media_scan import can_undo, list_manifests
 
-    for path in reversed(list_manifests(manifest_dir)):
-        try:
-            label = json.loads(path.read_text(encoding="utf-8")).get("label", "")
-        except (OSError, ValueError, AttributeError):
-            continue
-        if str(label).startswith("generate-media"):
-            return path
-    return None
+    return next((p for p in reversed(list_manifests(manifest_dir)) if is_put_in(p) and can_undo(p)), None)
 
 
-def undo_put_in(manifest_dir: Optional[Path] = None) -> Optional[tuple[Path, dict]]:
-    """Take back the newest :func:`put_in`: ``(manifest, summary)``, or None
-    when there is none.  Its staged files stay, and can be put in again."""
+def undo_put_in(manifest_dir: Optional[Path] = None,
+                manifest: Optional[Path] = None) -> Optional[tuple[Path, dict]]:
+    """Take back the newest :func:`put_in`, or the one of *manifest*:
+    ``(manifest, summary)``, or None when there is none.  Its staged files
+    stay, and can be put in again."""
     from .media_scan import undo_import
 
-    manifest = last_put_in(manifest_dir)
+    manifest = manifest or last_put_in(manifest_dir)
     if manifest is None:
         return None
     try:
@@ -1757,8 +1761,8 @@ def undo_put_in_files(files: Iterable[PutInFile]) -> dict:
     manifest, so a later undo of that whole put-in doesn't touch its place
     again; a manifest left with nothing in it goes.  A file that is already
     gone (taken out by hand) only leaves the manifest; one a later import
-    replaced is left alone, and so is one changed or replaced since, which
-    leaves the manifest too.
+    replaced is left alone, and so is one changed or replaced since.  Both
+    stay in the manifest.
 
     Returns ``{"reverted": n, "restored": [path], "gone": [path], "left":
     [PutInFile], "kept": [path], "notes": [text], "errors": [text]}``
@@ -1797,28 +1801,25 @@ def undo_put_in_files(files: Iterable[PutInFile]) -> dict:
         result = undo_import(part)
         summary["errors"] += result["errors"]
         summary["notes"] += result.get("notes", [])
-        kept = {str(path) for path in result.get("kept", [])}
         summary["kept"] += result.get("kept", [])
-        left: set[str] = set()
-        if part.exists():   # what it couldn't undo stays listed in it
+        left: dict[str, dict] = {}
+        if part.exists():   # what it couldn't undo, or left alone, stays listed in it
             try:
-                left = {str(e.get("dest")) for e in json.loads(part.read_text(encoding="utf-8")).get("imports", [])}
+                left = {str(e.get("dest")): e for e in json.loads(part.read_text(encoding="utf-8")).get("imports", [])}
             except (OSError, ValueError, AttributeError):
-                left = set(wanted)
+                left = {e["dest"]: e for e in entries}
             try:
                 part.unlink()
             except OSError:
                 pass
         done = [e for e in entries if e["dest"] not in left]
-        if not done:
-            continue
-        undone = [e for e in done if e["dest"] not in kept]
-        summary["reverted"] += len(undone)
+        summary["reverted"] += result["reverted"]
         summary["gone"] += [Path(e["dest"]) for e in done if e["dest"] in gone]
-        summary["restored"] += [Path(e["dest"]) for e in undone if e.get("backup")]
-        summary["restored"] += [Path(r["path"]) for e in undone for r in e.get("also_replaced") or ()]
+        summary["restored"] += [Path(e["dest"]) for e in done if e.get("backup")]
+        summary["restored"] += [Path(r["path"]) for e in done for r in e.get("also_replaced") or ()]
         out = {e["dest"] for e in done}
-        data["imports"] = [e for e in data.get("imports") or [] if not (isinstance(e, dict) and e.get("dest") in out)]
+        data["imports"] = [left.get(str(e.get("dest")), e) if isinstance(e, dict) else e
+                           for e in data.get("imports") or [] if not (isinstance(e, dict) and e.get("dest") in out)]
         data["pending"] = [d for d in data.get("pending") or [] if d not in out]
         try:
             if data["imports"]:

@@ -87,8 +87,9 @@ spindoctor theme-fill --system MAME --default
 spindoctor theme-fill --all --refit
 ```
 
-`--auto-best` accepts ambiguous provider matches. Use per-game overrides for
-known IDs, or skip ambiguity in unattended work. Zero-byte media is missing.
+`--auto-best` accepts ambiguous provider matches that are at least 60% alike, or
+that ScreenScraper has under the same file name. Use per-game overrides for known
+IDs, or skip ambiguity in unattended work. Zero-byte media is missing.
 `generate-media` works offline and stages its files until `put-in`;
 [guide](generate-media.md).
 

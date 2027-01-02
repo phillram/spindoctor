@@ -19,18 +19,20 @@ Both produce a JSON manifest under ``~/.spindoctor/`` (``edits/`` or
 """
 from __future__ import annotations
 
+import filecmp
 import fnmatch
 import json
 import os
 import re
 import shutil
+import tempfile
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Optional
 
 from .config import CONFIG_DIR, Config, get_rom_extensions
-from .database import GameEntry, load_database
+from .database import _LETTER_STOP_ATTRS, GameEntry, load_database
 from .discs import rename_in_sheet, sheet_target
 from .media import MEDIA_DIR_MAP, MEDIA_EXTENSIONS
 from .rocketlauncher import (
@@ -1291,6 +1293,8 @@ def apply_rename(
                 sheet_before, sheet_at, sheet_root, ch.sheet_names))
         if ch.kind in ("rl-pclauncher", "rl-module") and ch.ini_old_section and ch.ini_new_section:
             _rewrite_pclauncher_section(ch.dest, ch.ini_old_section, ch.ini_new_section)
+        if clone and ch.src != ch.dest:
+            entry["made"] = _stamps(ch.dest)
         complete_step(manifest_path, data, entry)
         applied.append(ch)
 
@@ -1426,11 +1430,70 @@ def _renamed_on(manifest_path: Path, config: Config, system: str, name: str) -> 
     return ""
 
 
+def _same_content(a: Path, b: Path) -> bool:
+    if a.is_dir() and b.is_dir():
+        names = {p.name for p in a.iterdir()}
+        return names == {p.name for p in b.iterdir()} and all(_same_content(a / n, b / n) for n in names)
+    return a.is_file() and b.is_file() and filecmp.cmp(a, b)
+
+
+def _stamps(path: Path) -> dict[str, list[int]]:
+    """``{place in *path*: [size, time it was written]}`` of its files."""
+    files = sorted(p for p in path.rglob("*") if p.is_file()) if path.is_dir() else [path]
+    return {p.relative_to(path).as_posix(): [(info := p.stat()).st_size, info.st_mtime_ns] for p in files}
+
+
+def _copy_changed(entry: dict, old_name: str, new_name: str) -> bool:
+    """Whether a clone's copy no longer holds what the clone wrote. Without
+    the stamps of an older record, also when its original is gone or changed,
+    as then nothing tells."""
+    src, dest = Path(entry["src"]), Path(entry["dest"])
+    if entry.get("made") == _stamps(dest):
+        return False
+    if entry.get("sheet_before"):
+        return dest.read_bytes() != _sheet_after_rename(
+            unpack_bytes(entry["sheet_before"]), Path(entry.get("sheet_at") or dest),
+            Path(entry["sheet_root"]), entry["sheet_names"])
+    if entry.get("kind") == "rl-pclauncher" and src.is_file():
+        with tempfile.TemporaryDirectory() as tmp:
+            written = Path(tmp) / dest.name
+            shutil.copyfile(src, written)
+            _rewrite_pclauncher_section(written, old_name, new_name)
+            return written.read_bytes() != dest.read_bytes()
+    return not _same_content(src, dest)
+
+
+def _entry_from(before: dict) -> GameEntry:
+    return GameEntry(**{k: v for k, v in before.items() if k in GameEntry.__dataclass_fields__})
+
+
+def _entry_edits(data: dict, live: GameEntry) -> dict[str, tuple[str, str]]:
+    """What was edited in the renamed or cloned entry *live* since:
+    ``{field: (value now, value the rename or clone gave it)}``."""
+    before = data.get("db_before") or {}
+    written = {
+        **{f: before.get(f) or "" for f in (*EDITABLE_FIELDS, "cloneof", "crc")},
+        "description": data.get("new_display_name") or before.get("description") or live.name,
+        "enabled": before.get("enabled") or "Yes",
+    }
+    return {f: (getattr(live, f), value) for f, value in written.items()
+            if before and (getattr(live, f) or "").strip() != value.strip()}
+
+
+CHANGED_SINCE = ("kept", "edited since")
+
+
 def undo_rename(
     manifest_path: Path,
     config: Config,
 ) -> list[FileChange]:
-    """Reverse a rename or clone, preserving unfinished work for retry."""
+    """Reverse a rename or clone, preserving unfinished work for retry.
+
+    What was changed since stays: the fields of a renamed entry, a clone's
+    changed media, and a whole clone with a changed ROM, disc sheet, or
+    launcher file. Each gets a note that starts with one of
+    :data:`CHANGED_SINCE`, and files that stay keep the manifest.
+    """
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
     system = data.get("system", "")
     old_name = data.get("old_name", "")
@@ -1445,15 +1508,40 @@ def undo_rename(
     reversed_changes: list[FileChange] = []
     completed = set()
     errors: list[str] = []
+    half_copied = set(data.get("pending", []))     # by a clone that was killed
 
     # Reverse file moves last-first so we mirror the apply order.
     entries = list(undo_entries(data, "moves", completed, errors))
+    kept: set[str] = set()
+    if is_clone:
+        for entry in entries:
+            src, dest, kind = Path(entry["src"]), Path(entry["dest"]), entry.get("kind", "")
+            if str(src) == str(dest) or entry["dest"] in half_copied or not dest.exists():
+                continue
+            try:
+                if not _copy_changed(entry, old_name, new_name):
+                    continue
+            except (OSError, UnicodeError) as exc:
+                return [FileChange(kind=kind, src=dest, dest=src, note=f"restore failed: {exc}. Nothing was changed")]
+            kept.add(entry["dest"])
+            reversed_changes.append(FileChange(
+                kind=kind, src=dest, dest=src,
+                note="kept, as it was changed since" if entry.get("made")
+                else "kept, as it isn't the same as the original any more" if src.exists()
+                else f"kept, as its original {src.name} is gone or renamed, so undo can't tell whether it was changed"))
+        if any(entry["dest"] in kept and entry.get("kind") != "media" for entry in entries):
+            return [*reversed_changes, FileChange(
+                kind="db", src=None, dest=None,
+                note=f"kept all of {new_name!r}, its entry and its other files too. To remove it anyway, delete "
+                     "the files named above and undo again (if the original was renamed, undo that first)")]
     # The names in other files go back last, and like the database only with the files.
     files_left = bool(errors)
     for entry in sorted(reversed(entries), key=lambda e: e.get("kind") == "names"):
         src = Path(entry["src"])
         dest = Path(entry["dest"])
         kind = entry.get("kind", "")
+        if entry["dest"] in kept:
+            continue
         try:
             if kind == "names":
                 if files_left:
@@ -1470,6 +1558,9 @@ def undo_rename(
                 completed.add(entry["dest"])
                 continue
             if not dest.exists():
+                if is_clone and not in_place and dest.parent.is_dir():
+                    completed.add(entry["dest"])        # deleted by hand since
+                    continue
                 raise FileNotFoundError(f"missing during undo: {dest}")
             if is_clone and not in_place:
                 # The clone copied — undo by deleting the copies.
@@ -1511,26 +1602,45 @@ def undo_rename(
                 db.load()
             else:
                 db = load_database(system, config.databases_dir)
-            before = {k: v for k, v in (data.get("db_before") or {}).items()
-                      if k in GameEntry.__dataclass_fields__}
+            live = db.get(new_name)
+            edits = _entry_edits(data, live) if live else {}
+            before = data.get("db_before") or {}
+            notes = []
             if is_clone or not before:
                 db.remove_game(new_name)
-            elif db.get(new_name) is not None:
-                db.rename_game(new_name, GameEntry(**before))
+                notes = [f"edited since, and removed with the clone's entry: {f} {now!r}"
+                         for f, (now, _then) in edits.items()]
+            elif live is None:
+                if db.get(old_name) is None:
+                    db.upsert_copy(_entry_from(before))
+            elif _other_game_named(db, old_name, new_name) is not None:
+                raise ValueError(f"{system} has a new entry named {old_name!r}; remove or rename that one first")
             else:
-                db.upsert_copy(GameEntry(**before))
+                # From the entry as it is now, so what was edited since stays.
+                was = _entry_from(before)
+                db.rename_game(new_name, replace(
+                    live, name=old_name,
+                    description=live.description if "description" in edits else was.description,
+                    enabled=live.enabled if "enabled" in edits else was.enabled,
+                    extra_attrs={**live.extra_attrs, **{k: v for k, v in was.extra_attrs.items()
+                                                        if k in _LETTER_STOP_ATTRS}},
+                ))
+                notes = [f"kept the {f} {now!r}, as it was changed after the rename (before: {before.get(f) or ''!r})"
+                         for f, (now, _then) in edits.items()]
             db.save(tmp_dir=config.effective_atomic_tmp_dir)
+            data["db_state"] = "untouched"      # for a later undo of the files that stay
             reversed_changes.append(FileChange(
                 kind="db", src=None, dest=None,
                 note=f"reverted DB {new_name!r} -> {old_name!r}",
             ))
+            reversed_changes += [FileChange(kind="db", src=None, dest=None, note=note) for note in notes]
         except (OSError, ValueError) as exc:
             note = f"DB restore failed: {exc}"
             errors.append(note)
             reversed_changes.append(FileChange(kind="db", src=None, dest=None, note=note))
 
     previous_errors = len(errors)
-    finish_undo(manifest_path, data, "moves", completed, errors)
+    finish_undo(manifest_path, data, "moves", completed, errors, left_alone=bool(kept))
     for error in errors[previous_errors:]:
         reversed_changes.append(FileChange(
             kind="manifest", src=None, dest=manifest_path, note=f"undo failed: {error}",

@@ -60,6 +60,8 @@ ALLOWED_IMPORTS = {
     # The GUI's own settings (window size, UI scale) live in the config file.
     "config:CONFIG_DIR", "config:CONFIG_FILE", "config:Config", "config:load_config", "config:save_config",
     "config:reset_override_cache",
+    # What the manifests window lists and asks about, and the wheels a list of systems leaves out.
+    "_undo:read_record", "misplaced:list_misplaced_manifests", "_wheels:systems_with_games",
     # Constants and argument formatting for command lines the GUI builds.
     "gamecapture:split_keys", "lightgun:demulshooter_default_targets", "scraper:extract_steam_app_id",
     "scraper:_fmt_duration", "scraper:MetadataError", "introvideo:IntroVideoError", "toolkit_helpers:HELPERS",
