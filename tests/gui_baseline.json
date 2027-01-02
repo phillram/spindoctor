@@ -143,24 +143,32 @@
     "outcome": "command"
    }
   },
-  "Console / Run": {
+  "Console / Hide options": {
    "apply": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor --help"
-     }
-    ],
-    "outcome": "command"
+    "outcome": "ui"
+   }
+  },
+  "Console / Put my line back": {
+   "apply": {
+    "outcome": "ui"
    },
    "dry": {
-    "commands": [
-     {
-      "exit": 0,
-      "run": "spindoctor --help"
-     }
-    ],
-    "outcome": "command"
+    "outcome": "ui"
+   }
+  },
+  "Console / Run": {
+   "apply": {
+    "outcome": "validation",
+    "validation": "Pick a command first, or type one."
+   },
+   "dry": {
+    "outcome": "validation",
+    "validation": "Pick a command first, or type one."
+   }
+  },
+  "Console / Show options": {
+   "dry": {
+    "outcome": "ui"
    }
   },
   "Custom Wheels / Add to the HyperSpin main menu / Add wheels to Main Menu": {

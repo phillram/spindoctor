@@ -27,7 +27,7 @@ less than the page says.
 **Apply changes** starts off on every launch. It adds `--apply` to supported
 actions, not a universal write lock: configuration, lists and helper-file
 generation can save without it. Undo on most pages asks first and then acts,
-even with it off. Console commands use their own arguments.
+even with it off. In Console it puts `--apply` in the line, or takes it out.
 **Save order** on Main menu order, like the one for games, only shows the new
 order while it is off. A system added to the menu since the table was loaded is
 kept, at the end.
@@ -267,14 +267,31 @@ isn't in that list: undo it with `organize --system NAME --undo`.
 
 ### Console
 
-Choose an editable categorized preset or enter CLI arguments, with or without the
-`spindoctor` in front, one command at a time. Replace placeholders before running:
-a command with one left in it (`<SYSTEM>`), or half of one (`MAME>`), is refused. Put quotes around
-a value with spaces (`--set genre="Beat 'em up"`, `"D:\My Games\"`); they never
-become part of it, and a backslash is always just a backslash. Explicit flags govern
-Console operations; inspect the command before executing. One that deletes for
-good, such as `curate --action delete --apply --yes`, or replaces media without
-keeping it, such as `fetch-media --overwrite --apply`, asks first. **Stop** ends
+Do anything SpinDoctor can do, including what has no button. The list has every
+command with what it does. Type words from the name or the description under
+**Find**: `favorites` finds `fav add`. Picking a command fills the line, puts in
+the system from the sidebar, and selects the first value still to fill in, such as
+`<ROM>`. Enter goes to the next one, and runs the line when none is left. A line
+you typed or changed yourself isn't lost when you pick another command:
+**Put my line back** returns it.
+
+The text above **Run** says what will happen: only a report, a preview, a
+change, or a delete that can't be undone. When SpinDoctor isn't sure, it says that
+the command may change files. Only what you see in the line is run. **Apply
+changes** in the sidebar puts `--apply` in the line, or takes it out, for commands
+that have it. You can also type it yourself, and it stays until you next use the
+switch.
+
+**Show options** shows what the command does and everything it takes.
+**Ready-made lines** has common mixes of options for the command in the line.
+
+You can also type or paste a command, with or without the `spindoctor` in front,
+one at a time. A command with a placeholder left in it (`<SYSTEM>`), or half of
+one (`MAME>`), is refused. Put quotes around a value with spaces
+(`--set genre="Beat 'em up"`, `"D:\My Games\"`); they never become part of it,
+and a backslash is always just a backslash. A command that deletes for good, such
+as `curate --action delete --apply --yes`, or replaces media without keeping it,
+such as `fetch-media --overwrite --apply`, asks first. **Stop** ends
 `test --apply` and `generate-media record --apply` as on their own pages: the
 game is closed and its play statistics are put back.
 

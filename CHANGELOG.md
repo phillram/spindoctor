@@ -28,6 +28,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **Console lists every command with what it does, and finds one by your own words.** Before, you picked from one long list of 321 ready-made lines, or had to know the command. Now `favorites` finds `fav add`. The ready-made lines are still there, under **Ready-made lines** of the command they belong to.
+- **Picking a command in Console fills in the system from the sidebar and selects what is still missing.** Before, you replaced each `<SYSTEM>` by hand. A line you typed isn't lost when you pick another command: **Put my line back** returns it.
+- **Console says what Run will do before you click it.** It says whether the line only reports, previews, changes files, or deletes something for good. When it isn't sure, it says that the command may change files.
+- **Apply changes now works in Console, where you can see it.** Before, the switch did nothing there. Now it puts `--apply` in the line, or takes it out, for commands that have it. Typing `--apply` yourself still works.
+- **Show options in Console explains a command on the page.** Before, you had to run it with `--help`.
+- **`spindoctor commands` lists every command with what it does.** `--json` adds each one's arguments and options.
 - **Preflight says what it found, not only that the checks ran.** It said "Cabinet is ready" with an empty library or missing ROMs. It now ends with the number of failed checks, games without a ROM, and wheels it couldn't check, and it is a row in History. `doctor` and `audit` print the same closing lines.
 - **Run health check only checks.** With Apply changes on, it could also repair. It now never writes, and says how to repair: run `doctor --apply` in Console.
 - **History and the status bar use the same five words: done, preview, found problems, stopped, and failed.** A run you stopped or a check that found something no longer looks like an error.
@@ -69,6 +75,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - **Check boxes and arrows grow with the text.** At a larger UI scale or on a scaled display they stayed tiny, and were hard to click.
+- **History no longer calls `fetch-meta --clear-cache` a preview.** It deletes the saved downloads right away, and is now recorded as a change.
 - **Undoing two media imports in the wrong order no longer leaves a file behind.** When a newer import replaced a file of the older one, undoing the older one first could leave an imported picture or video for good. Undo now names the newer import to undo first.
 - **A scan no longer says "Clean" when it couldn't read a file.** `find-dupes` and `check-archive-ext` now name each file they couldn't read and say how many weren't checked.
 - **Search shows the real number of matches.** `find-global` stopped counting at 50 for each system. It now says which lists are cut. A search for `[/x]` no longer crashes.

@@ -1,9 +1,10 @@
 """The GUI and the CLI must stay one product.
 
 * Every CLI command is something a GUI button sends (as observed in
-  ``tests/gui_baseline.json``, which the contract test keeps true), or a
-  cabinet helper the GUI installs onto HyperSpin's Toolkit wheel or Startup
-  Script. A command a test can't reach from a button is not covered.
+  ``tests/gui_baseline.json``, which the contract test keeps true), a command
+  line that ``gui.py`` writes for a window or a list, or a cabinet helper the
+  GUI installs onto HyperSpin's Toolkit wheel or Startup Script. ``NO_BUTTON``
+  names the few that are commands only, by choice.
 * The GUI runs ``spindoctor`` only, not the standalone ``spindoctor-fav`` /
   ``-recent`` / ``-stats`` programs that repeat CLI commands.
 * ``gui.py`` imports from the backend only what a window needs (constants,
@@ -16,6 +17,7 @@ entry that stops being needed fails the test until it is removed.
 from __future__ import annotations
 
 import ast
+import itertools
 import json
 import re
 import shlex
@@ -31,19 +33,23 @@ GUI_SOURCE = Path(__file__).resolve().parents[1] / "spindoctor" / "gui.py"
 
 # CLI commands no GUI button sends yet.
 GUI_GAPS = {
-    "backup sidecar list", "backup sidecar restore", "boot-intros list",
+    "boot-intros list",
     "boot-intros off", "boot-intros on", "check-videos", "cleanup categories",
-    "config game-override list", "config init", "config set", "config system clear", "emulator-title list", "emulator-title remove", "emulator-title set", "fav clear",
-    "fetch-steam-media", "game list", "game move", "game move-down", "game move-up", "game sort",
+    "config game-override list", "config init", "config system clear", "emulator-title list", "emulator-title remove", "emulator-title set", "fav clear",
+    "game list", "game move", "game move-down", "game move-up", "game sort",
     "generate-media fonts", "generate-media stages", "generate-media tidy", "ignore clear",
     "introvideo list", "launchbox-db status", "launchbox-db update", "ledblinky admin-buttons set",
     "ledblinky admin-leds add", "ledblinky admin-leds randomize", "ledblinky admin-leds remove",
-    "ledblinky admin-leds set", "ledblinky admin-leds show", "ledblinky colors add", "ledblinky colors edit",
+    "ledblinky admin-leds show",
     "ledblinky colors list",
     "ledblinky profiles", "mainmenu down", "mainmenu edit", "mainmenu hide",
     "mainmenu reorder", "mainmenu set-order", "mainmenu show", "mainmenu up", "mame-inputs",
     "pc-rename", "pc-set", "recent clear", "recent list", "self-doctor", "stats-report clear-wheel",
-    "theme-apply", "theme-pack-create", "theme-scan", "toolkit hyperspin-4gb", "toolkit idle-tour-settings",
+    "theme-pack-create", "theme-scan", "toolkit hyperspin-4gb",
+}
+
+# Commands that have no button on purpose, and what to use instead. Console runs them all.
+NO_BUTTON = {
 }
 
 # Standalone programs the GUI still runs instead of the matching CLI command.
@@ -51,6 +57,8 @@ STANDALONE_GAPS = {"spindoctor-fav", "spindoctor-recent", "spindoctor-stats"}
 
 # Backend names gui.py may import: what a window needs, not work the CLI does.
 ALLOWED_IMPORTS = {
+    # Parts that the pages are built from: widgets, no work.
+    "gui_parts:Fold", "gui_parts:Table", "gui_parts:menu_button",
     ":__app_name__", ":__version__", ":update_check",
     "_errors:humanize_oserror", "_utils:format_bytes", "_utils:numbered_path_key",
     "_runtime:TOOL_MODULES", "_runtime:WORKER_FLAG", "_runtime:dispatch_worker", "_runtime:ensure_worker_stdio",
@@ -134,6 +142,16 @@ def _helper_commands():
     return found
 
 
+def _commands_in_the_source():
+    """Command lines that gui.py writes as lists, such as ``["curate", ...]``: also those
+    of windows, and of lists that a page fills by itself, which no button press reaches."""
+    for node in ast.walk(ast.parse(GUI_SOURCE.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.List):
+            words = list(itertools.takewhile(lambda word: isinstance(word, ast.Constant), node.elts))
+            if words and all(isinstance(word.value, str) for word in words):
+                yield shlex.join(["spindoctor", *(word.value for word in words)])
+
+
 def _shrinking(name, gaps, actual_missing, what):
     new = sorted(actual_missing - gaps)
     closed = sorted(gaps - actual_missing)
@@ -144,9 +162,10 @@ def _shrinking(name, gaps, actual_missing, what):
 
 def test_every_cli_command_has_a_gui_path():
     leaves = _leaf_commands()
-    sent = {_command_of(line, leaves) for line in _sent_command_lines()}
+    sent = {_command_of(line, leaves) for line in itertools.chain(_sent_command_lines(), _commands_in_the_source())}
     missing = set(leaves) - sent - _helper_commands()
-    problems = _shrinking("GUI_GAPS", GUI_GAPS, missing, "no GUI button sends")
+    problems = _shrinking("GUI_GAPS", GUI_GAPS, missing - set(NO_BUTTON), "no GUI button sends")
+    problems += _shrinking("NO_BUTTON", set(NO_BUTTON), missing & set(NO_BUTTON), "")
     assert not problems, "\n".join(problems)
 
 

@@ -1301,6 +1301,28 @@ def emulator_title_list():
         console.print("[dim]No custom mappings. Add with: spindoctor emulator-title set <name> <title>[/dim]")
 
 
+# ─── commands ─────────────────────────────────────────────────────────────────
+
+@cli.command("commands")
+@click.option("--json", "as_json", is_flag=True,
+              help="Print each command's arguments and options too, as JSON. Used by the GUI's Console page.")
+def list_commands(as_json):
+    """List every command and what it does."""
+    from .command_list import describe
+
+    entries = describe(cli)
+    if as_json:
+        click.echo(json.dumps(entries))
+        return
+    tbl = Table(box=box.SIMPLE)
+    tbl.add_column("Command", style="cyan", no_wrap=True)
+    tbl.add_column("What it does", overflow="fold")
+    for entry in entries:
+        tbl.add_row(escape(entry["command"]), escape(entry["does"]))
+    console.print(tbl)
+    console.print("[dim]Add --help to a command to see what it takes.[/dim]")
+
+
 # ─── systems ──────────────────────────────────────────────────────────────────
 
 @cli.command("systems")

@@ -556,17 +556,10 @@ def test_the_question_before_a_move_follows_the_options(unchecked):
 
 # ─── custom-command presets ───────────────────────────────────────────────────
 
-def test_custom_command_presets_first_is_help():
-    # The Custom Command tab uses the first entry as its default value
-    # (mirroring the previous hard-coded "--help"), so a regression here
-    # would silently change the GUI's startup behavior.
-    assert gui._CUSTOM_COMMAND_PRESETS[0] == "--help"
-
-
 def test_custom_command_presets_contains_canonical_examples():
     presets = set(gui._CUSTOM_COMMAND_PRESETS)
     # Spot-check a representative slice across each major command family
-    # so the dropdown stays useful without enumerating every entry.
+    # so the ready-made lines stay useful without enumerating every entry.
     for expected in (
         "doctor",
         "audit --all",
@@ -581,7 +574,7 @@ def test_custom_command_presets_contains_canonical_examples():
 
 
 def test_custom_command_presets_are_unique():
-    # A duplicate would just be visual noise in the Combobox dropdown,
+    # A duplicate would just be visual noise in the list,
     # but it usually means a copy-paste error during edits — fail loud.
     presets = list(gui._CUSTOM_COMMAND_PRESETS)
     assert len(presets) == len(set(presets))
@@ -1188,6 +1181,328 @@ def test_run_custom_dequotes_emulator_title_command(monkeypatch):
     gui._SpinDoctorGUI._run_custom(_FakeGui())
     assert captured["binary"] == "spindoctor"
     assert captured["args"] == ["emulator-title", "set", "Daphne", "SDL_app"]
+
+
+@pytest.fixture(scope="module")
+def commands():
+    """What Console reads with ``spindoctor commands --json``."""
+    from spindoctor.cli import cli
+    from spindoctor.command_list import describe
+
+    return {entry["command"]: entry for entry in describe(cli)}
+
+
+def _effect(commands, typed):
+    return gui._what_happens(gui._ConsoleLine(typed, commands))
+
+
+@pytest.mark.parametrize("typed, first", [
+    ("favorites", "fav add"), ("FAV add", "fav add"), ("list backups", "backup list"),
+    ("main menu up", "mainmenu up"),        # the words of its group count too
+])
+def test_console_finds_a_command_by_its_words(commands, typed, first):
+    found = [entry["command"] for entry in gui._find_commands(commands.values(), typed)]
+    assert found and found[0] == first
+    assert gui._find_commands(commands.values(), "favorites xylophone") == []
+    assert len(gui._find_commands(commands.values(), " ")) == len(commands)
+
+
+def test_console_keeps_every_ready_made_line(commands):
+    """They moved from one long dropdown to the command they belong to."""
+    ready = gui._ready_made_lines(commands)
+    offered = {tuple(sorted(gui._ConsoleLine(line, commands).with_apply(on).split()))
+               for lines in ready.values() for line in lines for on in (False, True)}
+    offered |= {(name,) for name, _does in gui._LINES_WITHOUT_COMMAND}
+    presets = [p for p in gui._CUSTOM_COMMAND_PRESETS if not p.startswith(gui._PRESET_SECTION_HEADER_PREFIX)]
+    assert [p for p in presets if tuple(sorted(p.split())) not in offered] == []
+
+
+@pytest.mark.parametrize("command, line", [
+    ("fav add", "fav add <SYSTEM> <ROM>"),
+    ("audit", "audit --system <SYSTEM>"),                       # not --all, which comes first in the list
+    ("wheel-start", "wheel-start --system <SYSTEM>"),           # without a ready-made line
+    ("game save-order", "game save-order --system <SYSTEM> --order-file <ORDER_FILE>"),
+    ("config system clear", "config system clear <SYSTEM>"),
+    ("fav list", "fav list"),
+    ("--version", "--version"),
+])
+def test_console_starts_a_command_with_what_it_needs(commands, command, line):
+    ready = gui._ready_made_lines(commands)
+    assert gui._first_line(command, commands, ready.get(command, ())) == line
+
+
+def test_console_starts_no_command_with_something_it_refuses(commands):
+    ready = gui._ready_made_lines(commands)
+    for name in commands:
+        line = gui._ConsoleLine(gui._first_line(name, commands, ready.get(name, ())), commands)
+        assert (line.name, line.refused) == (name, ""), line.raw
+        given = [o["names"][0] for o in commands[name]["options"] if o["required"]]
+        assert set(given) <= set(line.given), line.raw
+
+
+def test_console_calls_nothing_harmless_that_may_change_files(commands):
+    """Over every command: each starting line, each ready-made line, and each option alone.
+
+    Harmless is a command that only reports, or a preview: one that has --apply, without it.
+    """
+    ready = gui._ready_made_lines(commands)
+    problems = []
+    for name, entry in commands.items():
+        first = gui._first_line(name, commands, ready.get(name, ()))
+        lines = [first, *ready.get(name, ())]
+        for option in entry["options"]:
+            for alias in option["names"] + option["off"]:
+                lines.append(f"{first} {alias}" + (" 1" if option["takes"] else ""))
+        has_apply = any("--apply" in option["names"] for option in entry["options"])
+        for typed in lines:
+            line = gui._ConsoleLine(typed, commands)
+            harmless = _effect(commands, typed)[0] == "Ok.TLabel"
+            reports = (name in gui._REPORT_COMMANDS or name == "ledblinky admin-leds"
+                       or typed in ("toolkit idle-tour-settings", "toolkit idle-tour-settings --settings 1"))
+            if harmless and not reports and not (has_apply and "--apply" not in line.given):
+                problems.append(typed)
+            if harmless and {"--undo", "--revert-system", "--fix", "--recover", "--clear-cache"} & set(line.given) \
+                    and name != "check-videos":     # its --undo previews
+                problems.append(typed)
+            if has_apply and _effect(commands, line.with_apply(True))[0] == "Ok.TLabel" \
+                    and "--apply" in line.with_apply(True).split():
+                problems.append(line.with_apply(True))
+    assert problems == []
+
+
+@pytest.mark.parametrize("typed, style, says", [
+    ("", "Dim.TLabel", "Pick a command"),
+    ("audit --all", "Ok.TLabel", "Only a report. Your files stay as they are."),
+    ("audit --all --report a.csv", "Ok.TLabel", "replaces one with that name"),
+    ("report --all --output a.csv", "Ok.TLabel", "replaces one with that name"),
+    ("fav add NES Boat", "Ok.TLabel", "Preview only. Nothing will change."),
+    ("spindoctor fav add NES Boat", "Ok.TLabel", "Preview only"),
+    ("stats-report --top 5 clear-wheel", "Ok.TLabel", "Preview only"),
+    ("fav add NES Boat --apply", "Warn.TLabel", "This changes files."),
+    ("stats-report --top 5 build-wheel --apply", "Warn.TLabel", "This changes files."),
+    ("fav add NES -- --apply", "Warn.TLabel", ""),                 # when in doubt
+    ("config set theme dark", "Warn.TLabel", "right away"),
+    ("toolkit shutdown", "Warn.TLabel", "right away"),
+    ("curate --system NES --undo", "Warn.TLabel", "undoes an earlier run right away"),
+    ("fetch-meta --all --clear-cache", "Warn.TLabel", "deletes saved downloads right away"),
+    ("config init", "Warn.TLabel", "Setup page"),
+    ("spindoctor find-orphan-media -s 'Sega CD' --apply", "Warn.TLabel",
+     'in a terminal instead: spindoctor find-orphan-media -s "Sega CD" --apply'),
+    ("curate --all --action delete --apply", "Warn.TLabel", "add --yes"),
+    ("curate --all --action delete --apply --yes", "Bad.TLabel", "can't be undone. Run asks first."),
+    ("curate --all --action delete", "Ok.TLabel", "Preview only"),
+    ("fetch-media --all --overwrite --apply", "Bad.TLabel", "can't be undone"),
+    ("test --system NES --apply", "Warn.TLabel", "opens games"),
+    ("fav", "Ok.TLabel", "only shows"),
+    ("curate --all --action delete --apply --help", "Ok.TLabel", "only shows"),
+    ("docter", "Warn.TLabel", "isn't a command"),
+    ("fav add NES Boat --aply", "Warn.TLabel", "fav add has no option --aply."),
+    ("fav list -q", "Warn.TLabel", "has no option -q"),
+    ("audit --all --system", "Warn.TLabel", "--system needs a value"),
+    ('fav add "NES Boat', "Warn.TLabel", "isn't closed"),
+    ("audit --all\ndoctor", "Warn.TLabel", "one command at a time"),
+])
+def test_console_says_what_run_does(commands, typed, style, says):
+    shown = _effect(commands, typed)
+    assert shown[0] == style and says in shown[1], shown
+
+
+@pytest.mark.parametrize("typed", ["doctor", "audit --all", "fav add NES Boat", "toolkit shutdown"])
+def test_console_calls_nothing_harmless_before_it_knows_the_commands(typed):
+    assert _effect({}, typed)[0] == "Warn.TLabel"
+
+
+@pytest.mark.parametrize("typed, switched_on", [
+    ("fav add NES Boat", "fav add NES Boat --apply"),
+    ('fav add "Sega  Genesis" <ROM>', 'fav add "Sega  Genesis" <ROM> --apply'),
+    ("spindoctor fav sync -v", "spindoctor fav sync -v --apply"),
+    ("fav add NES -- -Boat", "fav add NES --apply -- -Boat"),
+    ("curate --all --action", "curate --all --apply --action"),        # a value is still to come
+    ("rl-settings --restore", "rl-settings --restore --apply"),
+    ("mainmenu show NES", "mainmenu show NES --apply"),
+])
+def test_apply_changes_is_written_in_the_console_line(commands, typed, switched_on):
+    line = gui._ConsoleLine(typed, commands)
+    assert line.with_apply(True) == switched_on
+    assert gui._ConsoleLine(switched_on, commands).with_apply(False) == typed
+    assert gui._ConsoleLine(switched_on, commands).with_apply(True) == switched_on
+    assert line.with_apply(False) == typed
+
+
+@pytest.mark.parametrize("typed", [
+    "audit --all", "fav list", "fav add --help", "docter", "", "rl-settings", "mainmenu show",
+    'batch-edit --system NES --set description=" --apply "  --undo --apply',   # the value of --undo
+    'fav add "NES',
+])
+def test_apply_changes_leaves_a_console_line_that_doesnt_take_it(commands, typed):
+    line = gui._ConsoleLine(typed, commands)
+    if "--undo" not in typed:
+        assert line.with_apply(True) == typed
+    assert line.with_apply(False) == typed
+
+
+@pytest.mark.parametrize("name", ["NES", "Sega Genesis", "Beat 'em Up", "'88 Games", "D:\\My Games\\"])
+def test_a_name_put_in_the_console_line_stays_one_argument(name):
+    assert gui._split_command(f"fav add {gui._quoted(name)} x") == ["fav", "add", name, "x"]
+
+
+def _console_page(monkeypatch, commands, system="Sega Genesis"):
+    """The window on Console, with the commands read."""
+    app, _tk = _build_gui_for_test(monkeypatch)
+    app._cli_json = Mock(return_value=list(commands.values()))
+    app._run_background = _run_now
+    app._custom_system_var.set(system)
+    app._run_cli = Mock(return_value=True)
+    app._select_page("Console")
+    app._custom_read_commands()
+    app.root.update()
+    return app
+
+
+def _pick_command(app, name):
+    app._custom_table.tree.selection_set(name)
+    app.root.update()
+
+
+def _selected_text(app):
+    entry = app._custom_entry
+    return entry.get()[entry.index("sel.first"):entry.index("sel.last")] if entry.selection_present() else ""
+
+
+def test_console_fills_the_line_for_a_picked_command(monkeypatch, commands):
+    app = _console_page(monkeypatch, commands)
+    try:
+        assert [call.args[0] for call in app._cli_json.call_args_list].count(["commands", "--json"]) == 1
+        app._custom_find_var.set("favorites")
+        assert "fav add" in app._custom_table.tree.get_children()
+        assert "audit" not in app._custom_table.tree.get_children()
+        _pick_command(app, "fav add")
+        assert app._custom_var.get() == 'fav add "Sega Genesis" <ROM>'
+        assert _selected_text(app) == "<ROM>"
+        assert app._custom_effect.cget("text").startswith("Preview only.")
+
+        # The line as it was filled follows the sidebar.
+        app._custom_system_var.set("MAME")
+        app._custom_system_changed()
+        assert app._custom_var.get() == "fav add MAME <ROM>"
+
+        # Enter goes to what is left to fill in, and then runs the line.
+        app._custom_entry.selection_clear()
+        app._custom_enter()
+        app._run_cli.assert_not_called()
+        assert _selected_text(app) == "<ROM>"
+        app._custom_var.set("fav add MAME pacman")
+        app._custom_enter()
+        app._run_cli.assert_called_once_with("spindoctor", ["fav", "add", "MAME", "pacman"])
+
+        # A new system's name isn't the one in the sidebar.
+        app._custom_find_var.set("")
+        _pick_command(app, "add-system")
+        assert app._custom_var.get() == "add-system <SYSTEM>"
+    finally:
+        app.root.destroy()
+
+
+def test_console_gives_back_a_line_you_typed(monkeypatch, commands):
+    app = _console_page(monkeypatch, commands)
+    try:
+        back = app._custom_back_btn
+        _pick_command(app, "fav list")
+        _pick_command(app, "fav add")
+        assert not back.winfo_manager()         # nothing of yours was replaced
+        app._custom_var.set("fav add MAME pacman")
+        app._custom_system_var.set("MAME")
+        app._custom_system_changed()
+        app._custom_find_var.set("fav")         # fills the table again
+        app.root.update()
+        assert app._custom_var.get() == "fav add MAME pacman"
+
+        _pick_command(app, "fav sync")
+        _pick_command(app, "fav rebuild")
+        assert app._custom_var.get() == "fav rebuild" and back.winfo_manager()
+        back.invoke()
+        assert app._custom_var.get() == "fav add MAME pacman"
+        assert not back.winfo_manager()
+
+        app._custom_take_line("fav sync")
+        app._custom_var.set("fav sync -v")
+        back.invoke()
+        back.invoke()                           # what you changed since isn't lost either
+        assert app._custom_var.get() == "fav sync -v"
+    finally:
+        app.root.destroy()
+
+
+def test_apply_changes_and_the_console_line_agree(monkeypatch, commands):
+    app = _console_page(monkeypatch, commands)
+    try:
+        _pick_command(app, "fav sync")
+        app._global_apply_var.set(True)
+        assert app._custom_var.get() == "fav sync --apply"
+        assert app._custom_effect.cget("text") == "This changes files."
+        _pick_command(app, "fav rebuild")
+        assert app._custom_var.get() == "fav rebuild --apply"
+        app._custom_var.set("fav rebuild")      # taken out by hand: it stays out
+        app._custom_find_var.set("fav")
+        assert app._custom_var.get() == "fav rebuild"
+        assert "add --apply" in app._custom_effect.cget("text")
+        app._run_custom()
+        app._run_cli.assert_called_once_with("spindoctor", ["fav", "rebuild"])
+
+        app._global_apply_var.set(False)
+        app._custom_var.set("fav rebuild --apply")      # and typed by hand with the switch off
+        app._run_custom()
+        app._run_cli.assert_called_with("spindoctor", ["fav", "rebuild", "--apply"])
+        app._global_apply_var.set(True)
+        app._global_apply_var.set(False)
+        assert app._custom_var.get() == "fav rebuild"
+        _pick_command(app, "fav list")
+        app._global_apply_var.set(True)
+        assert app._custom_var.get() == "fav list"
+    finally:
+        app.root.destroy()
+
+
+def test_console_shows_the_options_and_lines_of_the_command(monkeypatch, commands):
+    app = _console_page(monkeypatch, commands)
+    try:
+        _pick_command(app, "curate")
+        app._custom_options_btn.invoke()
+        shown = app._custom_options.get("1.0", "end")
+        assert "--action" in shown and commands["curate"]["help"][0] in shown
+        app._custom_var.set("fav add MAME pacman")      # it follows the line, also a typed one
+        assert commands["fav add"]["help"][0] in app._custom_options.get("1.0", "end")
+        app._custom_options_btn.invoke()
+        assert not app._custom_options.master.winfo_manager()
+
+        app._custom_var.set("curate")
+        lines = dict(app._custom_ready_items())
+        assert "curate --all --action delete --yes" in lines
+        lines["curate --all --action delete --yes"]()
+        assert app._custom_var.get() == "curate --all --action delete --yes"
+    finally:
+        app.root.destroy()
+
+
+def test_console_works_without_the_list_of_commands(monkeypatch, commands):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._run_background = lambda _work, _done, failed: failed(OSError("no CLI"))
+        app._run_cli = Mock(return_value=True)
+        app._custom_commands = {}
+        app._custom_read_commands()
+        assert "couldn't be read" in app._custom_table._empty.cget("text")
+        app._custom_var.set("doctor")
+        assert app._custom_effect.cget("text") == "This may change files."
+        app._run_custom()
+        app._run_cli.assert_called_once_with("spindoctor", ["doctor"])
+        # The next visit tries again.
+        app._cli_json = Mock(return_value=list(commands.values()))
+        app._run_background = _run_now
+        app._custom_read_commands()
+        assert "Only a report" in app._custom_effect.cget("text")
+    finally:
+        app.root.destroy()
 
 
 def test_messages_name_pages_that_exist():
@@ -2453,7 +2768,7 @@ def test_right_click_pastes_in_the_console_box(monkeypatch):
         app.root.update_idletasks()
         gui._walk_attach_context_menus(app.root, app.tk)
         boxes = [w for w in _descendants(app.root) if w.winfo_class() == "TCombobox"]
-        [console] = [w for w in boxes if str(w.cget("textvariable")) == str(app._custom_var)]
+        console = app._custom_entry
         assert all(bool(w.bind("<Button-3>")) is (str(w.cget("state")) != "readonly") for w in boxes)
         menus = []
         monkeypatch.setattr(app.tk.Menu, "tk_popup", lambda menu, *_a: menus.append(menu))
@@ -5756,6 +6071,7 @@ def test_undo_runs_are_recorded_as_writes_not_dry_runs(monkeypatch):
         (["theme-apply", "--revert-system", "MAME"], False),
         (["check-videos", "--undo"], True),   # the one that waits for --apply
         (["check-videos", "--undo", "--apply"], False),
+        (["fetch-meta", "--all", "--clear-cache"], False),
         (["curate", "--help"], None),
         (["curate", "--all", "--apply", "--help"], None),
         (["media-scan", "D:\\Media", "--apply", "--list-manifests"], None),
