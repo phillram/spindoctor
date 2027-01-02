@@ -6869,7 +6869,8 @@ def test_lists_and_folders_follow_a_command_or_a_setup_save(monkeypatch, tmp_pat
     from tests.harness.cabinet import build_cabinet, write_config
 
     cab = build_cabinet(tmp_path / "Cab")
-    write_config(cab, backup_dir="C:/Backups")
+    before, after = str(tmp_path / "Backups"), str(tmp_path / "New backups")
+    write_config(cab, backup_dir=before)
     monkeypatch.setattr(gui, "CONFIG_FILE", config.CONFIG_FILE)
     app, _tk = _build_gui_for_test(monkeypatch)
     try:
@@ -6887,7 +6888,7 @@ def test_lists_and_folders_follow_a_command_or_a_setup_save(monkeypatch, tmp_pat
         app._gwm_tree.selection_set("2")
         menu = [row["system"] for row in app._mm_data]
         typed, followed = app._scrub_backup_var, app._backup_target_var
-        assert followed.get() == "C:/Backups"
+        assert followed.get() == before
         typed.set("D:/Mine")
 
         database = cab.hyperspin / "Databases" / "MAME" / "MAME.xml"
@@ -6896,7 +6897,7 @@ def test_lists_and_folders_follow_a_command_or_a_setup_save(monkeypatch, tmp_pat
         main_menu = mainmenu.load_main_menu(cfg)
         mainmenu.remove_system(main_menu, menu[-1])
         mainmenu.save_main_menu(main_menu, cfg)
-        cfg.backup_dir = "E:/Backups"
+        cfg.backup_dir = after
         config.save_config(cfg)
         app._reload_changed_views()
 
@@ -6906,7 +6907,7 @@ def test_lists_and_folders_follow_a_command_or_a_setup_save(monkeypatch, tmp_pat
         assert "zz renamed" in app._rename_game_combo["values"]
         # Not the next game in the list: that one would be renamed instead.
         assert app._rename_game_var.get() == ""
-        assert followed.get() == "E:/Backups"
+        assert followed.get() == after
         assert typed.get() == "D:/Mine"
 
         # Empty means every game on these two, so a game that is gone keeps its name.
