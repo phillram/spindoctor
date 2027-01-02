@@ -78,6 +78,16 @@ def test_archive_without_an_accepted_file_is_reported(cabinet):
     assert "Ico (USA).zip" in out and ".rvz" in out and ".chd, .iso" in out
     assert "Okami" not in out
     assert "1 of 2 archive(s)" in out
+    assert "weren't checked" not in out
+
+
+def test_an_archive_it_cannot_read_is_not_clean(cabinet):
+    _rl, roms = cabinet
+    _zip(roms / PS2 / "Okami (USA).zip", "Okami (USA).iso")
+    (roms / PS2 / "Ico (USA).zip").write_bytes(b"cut short")
+    out = _check()
+    assert "Could not read archive: Ico (USA).zip" in out and "Clean" not in out
+    assert "in each of the 1 archive(s) RocketLauncher unpacks, but 1 file(s) weren't checked" in out
 
 
 @pytest.mark.parametrize("ini", [

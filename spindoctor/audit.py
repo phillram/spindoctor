@@ -426,6 +426,17 @@ def find_system_roms(
     return SystemRoms(roms=scan_roms(system_name, Path(config.roms_dir)))
 
 
+def system_rom_folders(system_name: str, config: Config) -> list[Path]:
+    """The folders *system_name*'s games are in: its ``Rom_Path`` ones in
+    RocketLauncher, else ``<roms_dir>/<system>``."""
+    look = RomPathIndex(config).look
+    source = None
+    if look is not None and not get_system_overrides().get(system_name, {}).get("recursive_scan"):
+        source = look.source(system_name)
+    folders = [folder for _element, folder in source.folders if folder is not None] if source is not None else []
+    return folders or ([Path(config.roms_dir) / system_name] if config.roms_dir else [])
+
+
 def missing_rom_folders(system_name: str, config: Config, game_names: Iterable[str] = (),
                         rom_index: Optional[RomPathIndex] = None) -> list[str]:
     """Folders :func:`find_system_roms` looks in that can't be listed now.

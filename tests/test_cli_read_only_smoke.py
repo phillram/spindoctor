@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
+from spindoctor._findings import read_back
 from spindoctor.cli import cli
 from spindoctor.config import Config, save_config
 from spindoctor.database import GameEntry, HyperspinDatabase
@@ -52,6 +53,35 @@ def test_audit_all_systems_exits_clean(tmp_path, config_home):
     runner = CliRunner()
     result = runner.invoke(cli, ["audit", "--all"])
     assert result.exit_code == 0, result.output
+
+
+def test_audit_ends_with_what_it_found(tmp_path, config_home):
+    """The Preflight check called a cabinet without games or ROMs ready: an
+    audit exits with 0 whatever it finds, and nothing else gave the total."""
+    def last_lines():
+        result = CliRunner().invoke(cli, ["audit", "--all"])
+        assert result.exit_code == 0, result.output
+        assert read_back(result.output) is not None
+        return read_back(result.output)
+
+    cfg = _build_nes_library(tmp_path)
+    problems, minor = last_lines()
+    assert problems == "" and "3 games miss pictures, videos, or sounds" in minor
+
+    (tmp_path / "roms" / "nes" / "zelda.nes").unlink()
+    (tmp_path / "roms" / "nes" / "Extra Game.nes").write_text("rom", encoding="utf-8")
+    broken = tmp_path / "hs" / "Databases" / "snes" / "snes.xml"
+    broken.parent.mkdir()
+    broken.write_bytes(b"")
+    problems, minor = last_lines()
+    assert problems == "1 game has no ROM, 1 wheel wasn't checked"
+    assert "1 ROM isn't on its wheel" in minor
+
+    broken.unlink()
+    for rom in (tmp_path / "roms" / "nes").iterdir():
+        rom.unlink()
+    (cfg.databases_dir / "nes" / "nes.xml").write_text("<menu/>", encoding="utf-8")
+    assert last_lines() == ("there are no games", "")
 
 
 # ─── inspect ─────────────────────────────────────────────────────────────────
@@ -159,6 +189,8 @@ def test_doctor_runs_against_clean_install(tmp_path, config_home):
     result = runner.invoke(cli, ["doctor"])
     assert result.exit_code in (0, 2), result.output
     assert "SpinDoctor health" in result.output or "health" in result.output.lower()
+    problems, minor = read_back(result.output)
+    assert ("check" in problems) is (result.exit_code == 2) and "warning" in minor
 
 
 # ─── tools-audit ─────────────────────────────────────────────────────────────

@@ -759,7 +759,7 @@
    "apply": {
     "commands": [
      {
-      "exit": 1,
+      "exit": 0,
       "run": "spindoctor rl-settings --restore --apply"
      }
     ],
@@ -768,7 +768,7 @@
    "dry": {
     "commands": [
      {
-      "exit": 1,
+      "exit": 0,
       "run": "spindoctor rl-settings --restore"
      }
     ],
@@ -780,7 +780,7 @@
     "commands": [
      {
       "exit": 2,
-      "run": "spindoctor doctor --apply"
+      "run": "spindoctor doctor"
      }
     ],
     "outcome": "command"
@@ -1712,10 +1712,10 @@
   },
   "History / Clear in-memory log": {
    "apply": {
-    "outcome": "ui"
+    "outcome": "dialog"
    },
    "dry": {
-    "outcome": "ui"
+    "outcome": "dialog"
    }
   },
   "History / Copy selected": {

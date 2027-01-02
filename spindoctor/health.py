@@ -148,6 +148,14 @@ class HealthReport:
             visit(c)
         return worst
 
+    def count(self, status: Status) -> int:
+        """How many findings have *status*. A check is only the heading of the
+        ones inside it, so it counts when none of those has it."""
+        def visit(check: Check) -> int:
+            return sum(map(visit, check.children)) or int(check.status == status)
+
+        return sum(map(visit, self.checks))
+
 
 # ─── individual checks ────────────────────────────────────────────────────────
 
@@ -178,11 +186,31 @@ def check_binaries(config: Config) -> Check:
     parent = Check(name="External binaries", status=Status.OK)
 
     if config.mame_executable:
-        problem = config.path_problem("mame_executable")
-        parent.children.append(Check(
-            name="mame_executable", status=Status.FAIL if problem else Status.OK,
-            detail=problem or config.mame_executable,
-        ))
+        p = Path(config.mame_executable)
+        bare = _bare_file_name(config.mame_executable)
+        on_path = shutil.which(config.mame_executable) if bare else None
+        if on_path:
+            parent.children.append(Check(
+                name="mame_executable", status=Status.OK, detail=f"{p}, found on PATH: {on_path}",
+            ))
+        elif bare:
+            # Windows starts a bare name only from PATH, so a copy below the
+            # Emulators folder doesn't run until its full path is saved.
+            folders = _subfolders(Path(config.emulators_dir)) if config.emulators_dir else []
+            names = (p.name, p.name + ".exe")
+            found = next((f / name for f in folders for name in names if (f / name).is_file()), None)
+            parent.children.append(Check(
+                name="mame_executable", status=Status.FAIL,
+                detail=f"{p} has no folder and isn't on PATH, so it can't be started"
+                       + (f". There is one at {found}" if found else ""),
+                fix=f'spindoctor config set mame_executable "{found or "FULL PATH"}"',
+            ))
+        else:
+            problem = config.path_problem("mame_executable")
+            parent.children.append(Check(
+                name="mame_executable", status=Status.FAIL if problem else Status.OK,
+                detail=problem or config.mame_executable,
+            ))
     else:
         parent.children.append(Check(
             name="mame_executable", status=Status.WARN, detail="not configured",

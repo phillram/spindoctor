@@ -81,6 +81,29 @@ def test_check_binaries_fails_when_mame_path_invalid(tmp_path):
     assert by_name["mame_executable"].status == health.Status.FAIL
 
 
+def test_check_binaries_says_where_a_mame_without_a_folder_is(tmp_path, monkeypatch):
+    """It was "does not exist" even when PATH has it, or the Emulators folder."""
+    def found(executable="mame.exe"):
+        cfg.mame_executable = executable
+        return {c.name: c for c in health.check_binaries(cfg).children}["mame_executable"]
+
+    cfg = _mk_cabinet(tmp_path)
+    cfg.emulators_dir = str(tmp_path / "Emulators")
+    exe = tmp_path / "Emulators" / "MAME" / "mame.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ")
+    monkeypatch.setattr(health.shutil, "which", lambda name: None)
+    for name in ("mame.exe", "mame"):
+        check = found(name)
+        assert check.status == health.Status.FAIL and f"There is one at {exe}" in check.detail
+        assert check.fix == f'spindoctor config set mame_executable "{exe}"'
+    exe.unlink()
+    assert "There is one" not in found().detail
+    monkeypatch.setattr(health.shutil, "which", lambda name: f"/programs/{name}")
+    check = found()
+    assert check.status == health.Status.OK and "/programs/mame.exe" in check.detail
+
+
 def test_check_binaries_warns_when_mame_unconfigured(tmp_path):
     cfg = _mk_cabinet(tmp_path)
     by_name = {c.name: c for c in health.check_binaries(cfg).children}
@@ -1039,6 +1062,17 @@ def test_health_report_overall_visits_nested_children():
     parent.children.append(health.Check("c2", health.Status.FAIL))
     rep.add(parent)
     assert rep.overall() == health.Status.FAIL
+
+
+def test_health_report_counts_findings_not_their_headings():
+    warn, fail = health.Status.WARN, health.Status.FAIL
+    rep = health.HealthReport([
+        health.Check("heading", fail, children=[
+            health.Check("a", fail), health.Check("b", warn), health.Check("c", fail)]),
+        health.Check("on its own", warn),
+        health.Check("worse than what is inside", fail, children=[health.Check("d", warn)]),
+    ])
+    assert (rep.count(fail), rep.count(warn)) == (3, 3)
 
 
 # ── Emu_Path resolution ───────────────────────────────────────────────────────

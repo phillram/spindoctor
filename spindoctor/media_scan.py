@@ -686,9 +686,24 @@ def _taken(path: Path, backup: Path) -> bool:
     return (path.exists() or path.is_symlink()) and not _holds(path, _content(backup))
 
 
+def _undo_fills(entry: dict, other: Optional[dict], pending: bool) -> bool:
+    """Whether undoing the import record *entry* now changes what is at its
+    destination or, with *other* from its ``also_replaced``, at that path.
+    *pending*: the import stopped there, so undo may refuse it."""
+    if other is not None:
+        path, backup = Path(other["path"]), Path(other["backup"])
+        return not (path.exists() or path.is_symlink()) and (backup.exists() or backup.is_symlink())
+    there = _in_slot(entry)
+    if there == "gone" and entry.get("backup") and entry.get("action") != "move":
+        backup = Path(entry["backup"])
+        return backup.exists() or backup.is_symlink()
+    return there == "imported" or (there == "unknown" and not pending)
+
+
 def _newer_imports(manifest_path: Path) -> Callable[[Path], str]:
     """A function that names the import, made after the one in *manifest_path*,
-    whose file is at a path now (its record's name, or ``""``)."""
+    that has to be undone first for a path: its file is there now, or its undo
+    puts one back there (its record's name, or ``""``)."""
     def place(path) -> str:
         return os.path.normcase(os.path.normpath(str(path)))
 
@@ -698,25 +713,28 @@ def _newer_imports(manifest_path: Path) -> Callable[[Path], str]:
         manifests = list_manifests(manifest_path.parent)
         for other in reversed(manifests[manifests.index(manifest_path) + 1:] if manifest_path in manifests else []):
             try:
-                for entry in json.loads(other.read_text(encoding="utf-8")).get("imports", []):
+                data = json.loads(other.read_text(encoding="utf-8"))
+                for entry in data.get("imports", []):
                     if entry["src"]:
-                        found.setdefault(place(entry["dest"]), []).append((other.name, entry))
+                        pending = entry["dest"] in (data.get("pending") or ())
+                        for also in (None, *(entry.get("also_replaced") or ())):
+                            path = entry["dest"] if also is None else also["path"]
+                            found.setdefault(place(path), []).append((other.name, entry, also, pending))
             except (OSError, ValueError, AttributeError, KeyError, TypeError):
                 continue
         return found
 
-    return lambda path: next((name for name, entry in later().get(place(path), ())
-                              if _in_slot(entry) == "imported"), "")
+    return lambda path: next((name for name, *undo in later().get(place(path), ())
+                              if _undo_fills(*undo)), "")
 
 
 def _slot_state(entry: dict, newer_import: Callable[[Path], str]) -> tuple[str, str]:
-    """:func:`_in_slot`, and the newer import whose file is there (see
+    """:func:`_in_slot`, and the newer import to undo first (see
     :func:`_newer_imports`), if that is why it is ``"changed"``."""
-    there = _in_slot(entry)
-    # An older record can take a newer import's file for its own.
-    unsure = there == "changed" or (there in ("imported", "unknown") and not entry.get("content"))
-    newer = newer_import(Path(entry["dest"])) if unsure else ""
-    return ("changed" if newer else there), newer
+    # Whatever is there: the newer import may hold the same file, or have moved
+    # this one's away, and its undo would bring this one's back for good.
+    newer = newer_import(Path(entry["dest"]))
+    return ("changed" if newer else _in_slot(entry)), newer
 
 
 def can_undo(manifest_path: Path) -> bool:
@@ -785,7 +803,7 @@ def undo_import(manifest_path: Path) -> dict:
         unless undoing the *newer* import first brings its place back."""
         entry["left_alone"] = True
         if newer:
-            note(f"left alone, as a newer import put another file there: {path}. "
+            note(f"left alone, as a newer import replaced it: {path}. "
                  f"Undo {newer} first, then this import again.")
             return
         where = ""

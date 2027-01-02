@@ -127,6 +127,7 @@ def find_duplicates_in_system(
     system_name: str,
     config: Config,
     by_content: bool = False,
+    unreadable: Optional[list[Path]] = None,
 ) -> list[DuplicateGroup]:
     """Return duplicate groups within one system.
 
@@ -136,6 +137,7 @@ def find_duplicates_in_system(
     were renamed (``mario.zip`` and ``Super Mario.zip`` of identical bytes).
     The SHA1 leaves out a ROM header, so copies that differ only by one
     pair up too; the headered files are then listed in ``headers_ignored``.
+    Files whose bytes can't be read are added to *unreadable*.
     """
     groups: list[DuplicateGroup] = []
 
@@ -162,6 +164,8 @@ def find_duplicates_in_system(
                     try:
                         by_size[p.stat().st_size].append(p)
                     except OSError:
+                        if unreadable is not None:
+                            unreadable.append(p)
                         continue
             seen_pairs: set[tuple[Path, ...]] = set()
             # When archives are involved, two files with different *wrapper*
@@ -190,6 +194,8 @@ def find_duplicates_in_system(
                     digest, exact[p] = _content_hash(p)
                     if digest:
                         by_hash[digest].append(p)
+                    elif unreadable is not None:
+                        unreadable.append(p)
                 for digest, hpaths in by_hash.items():
                     if len(hpaths) > 1:
                         sig = tuple(sorted(hpaths))

@@ -143,6 +143,10 @@ def test_a_file_in_order_is_not_restored_over(cabinet):
     result = _run("--restore", "--apply")
     assert result.exit_code == 0 and "Nothing to restore" in result.output
     assert cabinet.ini.read_bytes() == newer
+    # Nor is it a failure when there is no copy yet: nothing is wrong.
+    rl_settings.good_copy_path(cabinet.config.rocketlauncher_dir).unlink()
+    result = _run("--restore")
+    assert result.exit_code == 0 and "Nothing to restore" in result.output
 
 
 # ─── statistics on shortcut wheels ───────────────────────────────────────────

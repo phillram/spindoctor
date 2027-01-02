@@ -25,3 +25,17 @@ def test_doctor_prints_brackets_and_backslashes_as_text(isolated_config, monkeyp
         for text in expected:
             assert text in out
         assert "[/bold]" not in out
+
+
+def test_doctor_does_not_cut_long_lines(isolated_config, monkeypatch):
+    """In the window's Output a line ended at the panel's width, often mid-path."""
+    folder = "E:\\Games\\" + "x" * 90
+    report = health.HealthReport(checks=[health.Check(
+        name="Rom paths", status=health.Status.FAIL, detail="word " * 30 + "last word",
+        fix=f'spindoctor config set roms_dir "{folder}\\ROMs"',
+        children=[health.Check("Wheel", health.Status.WARN, f"{folder}\\Wheel is missing")],
+    )])
+    monkeypatch.setattr(health, "run_health_checks", lambda *a, **k: report)
+    lines = CliRunner().invoke(cli, ["doctor"], env={"COLUMNS": "80"}).output.splitlines()
+    for end in ("word last word", f'"{folder}\\ROMs"', f"{folder}\\Wheel is missing"):
+        assert any(line.endswith(end) for line in lines), end

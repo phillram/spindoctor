@@ -26,6 +26,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **Preflight says what it found, not only that the checks ran.** It said "Cabinet is ready" with an empty library or missing ROMs. It now ends with the number of failed checks, games without a ROM, and wheels it couldn't check, and it is a row in History. `doctor` and `audit` print the same closing lines.
+- **Run health check only checks.** With Apply changes on, it could also repair. It now never writes, and says how to repair: run `doctor --apply` in Console.
+- **History and the status bar use the same five words: done, preview, found problems, stopped, and failed.** A run you stopped or a check that found something no longer looks like an error.
+- **History keeps your place.** The row you picked was dropped each time a command started or ended, and a running row showed no new output. Saving an order or removing a game with Apply changes off is now listed there too.
+- **Clear in-memory log asks first.** It can't be undone.
+- **Preview HyperSpin XML opens a page that leads to every system.** It made picture sheets for all of them and opened only the first. `preview --all` writes that page as `all-systems.html`.
+- **Console takes a command as you copied it.** `spindoctor doctor` works with the program's name in front. Two lines pasted at once were joined into one command; they are now refused. The box has a right-click menu with Paste.
 - **Launch games launches the games that Show games listed.** Each drew its own random games. The choice now stays the same until you change a setting or a launch has run.
 - **Every game name you type is tested.** With the default settings, only three of them were. `--count` and `--per-system` now only limit what wildcards match. A name that can't be tested is listed with the reason, and names with square brackets work.
 - **Resume carries on the run it names, as it was started.** It counted finished games again and dropped the cleanup choice. It now shows which run it is, lists only the games left, and keeps the run's seconds, cleanup, and HyperSpin options.
@@ -59,6 +66,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **Undoing two media imports in the wrong order no longer leaves a file behind.** When a newer import replaced a file of the older one, undoing the older one first could leave an imported picture or video for good. Undo now names the newer import to undo first.
+- **A scan no longer says "Clean" when it couldn't read a file.** `find-dupes` and `check-archive-ext` now name each file they couldn't read and say how many weren't checked.
+- **Search shows the real number of matches.** `find-global` stopped counting at 50 for each system. It now says which lists are cut. A search for `[/x]` no longer crashes.
+- **`doctor` no longer cuts its lines.** The end of a path or of a fix was missing in a narrow window.
+- **`doctor` says what is wrong with a `mame.exe` saved without its folder.** It said the file doesn't exist. It now says where it found one below the Emulators folder, with the command that saves its full path, and accepts one that is on PATH.
+- **A long run keeps its beginning.** History showed only the end. It now shows the start and the end, and a saved log has all of it. Two runs in the same second no longer write over each other's log.
+- **A very long line no longer freezes the window.** Output and History break it into shorter ones.
+- **Console says why nothing ran.** A mistyped command was called a dry run, and a command that asks a question only said "Aborted!". Both now say what to do. `--help` and `--list-manifests` are no longer called dry runs.
+- **Find counts output that arrives after you searched.** Your place in the output stays.
+- **Browse manifests is up to date after an undo.** The undone run stayed in the list. A damaged record gave a Python error; it is now named.
+- **Small fixes on the Diagnostics page.** Open ROMs folder opens the folder set in RocketLauncher. Restore RocketLauncher settings says there is nothing to restore when the file is in order, also without a saved copy. Verify takes a path pasted with quotes, and a folder picked as the DAT file gets a message, not a crash.
 - **"Stop after this game" waits for the game.** It closed the game at once. A test now gets its result first, and a recording in progress is saved.
 - **Stop works while HyperSpin starts and while folders are listed.** It wasn't noticed then, so the window ended the run by force. When a stop cuts the last look for new files short, the report says so.
 - **Re-test failed uses the page's settings.** It ignored seconds, HyperSpin, and cleanup, so a slow game failed again at 20 seconds.

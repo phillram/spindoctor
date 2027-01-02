@@ -59,6 +59,26 @@ def test_by_content_finds_renamed_copies(isolated_config, tmp_path):
     assert content_groups[0].count == 2
 
 
+def test_files_it_cannot_read_are_counted(isolated_config, tmp_path, monkeypatch):
+    """The scan ended with "Clean", though it compared none of them."""
+    from click.testing import CliRunner
+
+    from spindoctor import dupes
+    from spindoctor.cli import cli
+
+    sys_dir = tmp_path / "roms" / "nes"
+    sys_dir.mkdir(parents=True)
+    for name in ("Mario.nes", "Zelda.nes"):
+        (sys_dir / name).write_bytes(b"same size")
+    cfg = _make_config(tmp_path / "roms")
+    cfg.hyperspin_dir = str(tmp_path)
+    save_config(cfg)
+    monkeypatch.setattr(dupes, "_hash_file", lambda *_a, **_k: None)
+    out = CliRunner().invoke(cli, ["find-dupes", "--all", "--by-content"]).output
+    assert "Clean" not in out and "2 file(s) weren't checked" in " ".join(out.split())
+    assert "Could not read" in out and "Mario.nes" in "".join(out.split())
+
+
 def test_cross_system_detects_overlap(isolated_config, tmp_path):
     roms = tmp_path / "roms"
     (roms / "nes").mkdir(parents=True)
