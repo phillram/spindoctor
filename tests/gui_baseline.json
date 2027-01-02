@@ -327,22 +327,6 @@
     "outcome": "command"
    }
   },
-  "Custom Wheels / Auto-refresh on cabinet startup / Disable auto-run": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
-  "Custom Wheels / Auto-refresh on cabinet startup / Enable auto-run": {
-   "apply": {
-    "outcome": "ui"
-   },
-   "dry": {
-    "outcome": "ui"
-   }
-  },
   "Custom Wheels / Favorites / Add": {
    "apply": {
     "commands": [
@@ -490,7 +474,7 @@
     "commands": [
      {
       "exit": 1,
-      "run": "spindoctor autorefresh schedule --apply"
+      "run": "spindoctor autorefresh schedule --delay-minutes 2 --apply"
      }
     ],
     "outcome": "command"
@@ -499,7 +483,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor autorefresh schedule"
+      "run": "spindoctor autorefresh schedule --delay-minutes 2"
      }
     ],
     "outcome": "command"
@@ -3954,7 +3938,7 @@
    "apply": {
     "commands": [
      {
-      "exit": 1,
+      "exit": 2,
       "run": "spindoctor test --system \"Nintendo Entertainment System\" --game \"Orbit Runner (USA)\" --all --seconds 20 --cleanup report --apply"
      }
     ],
