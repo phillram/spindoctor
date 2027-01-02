@@ -319,7 +319,7 @@ def test_preview_of_every_system_opens_a_page_that_leads_to_all(isolated_config,
     opened = []
     monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url) or True)
     for system in systems:
-        roms_dir, hs = _make_system(tmp_path, system, wheels=("mario",))
+        roms_dir, hs = _make_system(tmp_path, system)
     _cfg(roms_dir, hs)
     out = tmp_path / "out"
     result = CliRunner().invoke(cli, ["preview", "--all", "--output-dir", str(out), "--open"])
