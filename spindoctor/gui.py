@@ -205,6 +205,8 @@ _APPLY_ON_BG        = "#b34700"  # Apply switch while changes will be written
 _APPLY_ON_BG_ACTIVE = "#cc5a10"
 _APPLY_ON_HINT_FG   = "#ffb070"
 _PREVIEW_FG         = "#8fd18f"  # Apply switch while in safe preview mode
+_MAIN_BG            = "#0e639c"  # a section's main button
+_MAIN_BG_ACTIVE     = "#1a78b8"
 
 # Unscaled ``tk scaling`` per screen, read before SpinDoctor first changes it.
 _DISPLAY_TK_SCALING: dict[str, float] = {}
@@ -230,16 +232,21 @@ _SYSTEM_FOLLOWERS: tuple[tuple[str, str], ...] = (
     ("_gm_system_var", "_gm_preview_soon"),
 )
 # Each game dropdown with its system: (system var, dropdown, game var, whether
-# an empty box is safe). On the last two no game means every game.
-_GAME_PICKERS: tuple[tuple[str, str, str, bool], ...] = (
-    ("_rename_system_var", "_rename_game_combo", "_rename_game_var", True),
-    ("_fav_system_var", "_fav_rom_combo", "_fav_rom_var", True),
-    ("_inspect_system_var", "_inspect_rom_combo", "_inspect_rom_var", True),
-    ("_madd_system_var", "_madd_game_combo", "_madd_game_var", True),
-    ("_ignore_system_var", "_ignore_game_combo", "_ignore_game_var", True),
-    ("_meta_system_var", "_meta_game_combo", "_meta_game_var", False),
-    ("_uc_system_var", "_uc_game_combo", "_uc_game_var", False),
+# an empty box is safe, fields typed for that game). Where an empty box isn't
+# safe, no game means every game.
+_GAME_PICKERS: tuple[tuple[str, str, str, bool, tuple[str, ...]], ...] = (
+    ("_rename_system_var", "_rename_game_combo", "_rename_game_var", True, ("_rename_to_var",)),
+    ("_fav_system_var", "_fav_rom_combo", "_fav_rom_var", True, ()),
+    ("_inspect_system_var", "_inspect_rom_combo", "_inspect_rom_var", True, ()),
+    ("_madd_system_var", "_madd_game_combo", "_madd_game_var", True, ("_madd_file_var",)),
+    ("_ignore_system_var", "_ignore_game_combo", "_ignore_game_var", True, ()),
+    ("_meta_system_var", "_meta_game_combo", "_meta_game_var", False, ()),
+    ("_uc_system_var", "_uc_game_combo", "_uc_game_var", False, ()),
 )
+# Pages that do nothing with the system picked in the sidebar.
+_PAGES_WITHOUT_SYSTEM = frozenset({
+    "Setup", "Intro Video", "LEDBlinky", "Backup & Restore", "History", "Console",
+})
 # One-line description shown under each page's title.
 _PAGE_SUMMARIES = {
     "Setup": "Tell SpinDoctor where your HyperSpin, ROM and emulator folders are.",
@@ -1816,6 +1823,21 @@ class _SpinDoctorGUI:
         s.configure("Sidebar.TFrame", background=_DARK_BG_RAISE)
         s.configure("PageTitle.TLabel", font=("TkHeadingFont", 14, "bold"))
         s.configure("Help.TLabel", foreground=_FG_DIM)
+        s.configure("Dim.TLabel", foreground=_FG_DIM)
+        s.configure("Ok.TLabel", foreground=_PREVIEW_FG)
+        s.configure("Bad.TLabel", foreground="#ff8f8f")
+        s.configure("TableEmpty.TLabel", background=_DARK_BG_INPUT, foreground=_FG_DIM)
+        # The one button of a section that does what the section is for.
+        s.configure("Main.TButton", background=_MAIN_BG, foreground="#ffffff",
+                    lightcolor=_MAIN_BG, darkcolor=_MAIN_BG)
+        s.map("Main.TButton",
+              background=[("disabled", _DARK_BG_RAISE), ("pressed", _MAIN_BG_ACTIVE),
+                          ("active", _MAIN_BG_ACTIVE)],
+              foreground=[("disabled", _FG_DIMMER)])
+        s.configure("Fold.TButton", background=_DARK_BG, bordercolor=_DARK_BG,
+                    lightcolor=_DARK_BG, darkcolor=_DARK_BG, relief="flat",
+                    anchor="w", padding=(2, 3))
+        s.map("Fold.TButton", background=[("active", _DARK_BG_ACTIVE), ("pressed", _DARK_BG_ACTIVE)])
         s.configure("SidebarGroup.TLabel", background=_DARK_BG_RAISE,
                     foreground=_FG_DIMMER, font="TkSmallCaptionFont")
         s.configure("SidebarHint.TLabel", background=_DARK_BG_RAISE,
@@ -1917,6 +1939,14 @@ class _SpinDoctorGUI:
               background=[("active", _DARK_BG_ACTIVE),
                           ("pressed", _DARK_BG_ACTIVE),
                           ("disabled", _DARK_BG_RAISE)],
+              foreground=[("disabled", _FG_DIMMER)])
+
+        _safe_configure("TMenubutton", background=_DARK_BG_BUTTON,
+                        foreground=_DARK_FG, bordercolor=_DARK_BORDER,
+                        lightcolor=_DARK_BG_BUTTON, darkcolor=_DARK_BG_BUTTON,
+                        arrowcolor=_DARK_FG, padding=4)
+        s.map("TMenubutton",
+              background=[("disabled", _DARK_BG_RAISE), ("active", _DARK_BG_ACTIVE)],
               foreground=[("disabled", _FG_DIMMER)])
 
         # ── Entry / Combobox / Spinbox ───────────────────────────────────────
@@ -2096,7 +2126,9 @@ class _SpinDoctorGUI:
         ttk's rowheight is in pixels and doesn't follow the font, so a
         fixed value clips text once the font grows: at View → UI scale
         1.5× / 2× or on a high-DPI display. Keeps the old 22 px minimum,
-        so a 100 % display at 1.0× looks the same as before.
+        so a 100 % display at 1.0× looks the same as before. The boxes of
+        check and radio buttons and the arrows don't follow it either: at
+        1.5× they were a quarter of the height of their text.
         """
         style = getattr(self, "_ttk_style", None)
         if style is None:
@@ -2107,6 +2139,10 @@ class _SpinDoctorGUI:
             return
         try:
             style.configure("Treeview", rowheight=max(self._px(22), line + self._px(6)))
+            for kind in ("TCheckbutton", "TRadiobutton"):
+                style.configure(kind, indicatorsize=max(10, line * 2 // 3))
+            style.configure("TCombobox", arrowsize=max(14, line))
+            style.configure("TSpinbox", arrowsize=max(10, line // 2))    # two, one above the other
         except Exception:  # noqa: BLE001
             pass
 
@@ -3556,14 +3592,19 @@ class _SpinDoctorGUI:
             # would show its error twice.
             if page not in getattr(self, "_page_errors", {}):
                 self._ensure_page_built(page)
-            if page == "Setup":
-                self._refresh_setup_form()
-            elif page == "Test games" and getattr(self, "_test_tree", None) is not None:
-                self._refresh_test_results()
-            elif page == "Generate Media" and getattr(self, "_gm_stage_combo", None) is not None:
-                self._gm_refresh_stages()       # History's undo lets a batch wait again
+            for refresh in getattr(self, "_page_shown", {}).get(page, ()):
+                refresh()
+            self._take_last_game()
+            self._system_heading.configure(
+                text="SYSTEM (not used here)" if page in _PAGES_WITHOUT_SYSTEM else "SYSTEM")
         except Exception:  # noqa: BLE001 - widget race during teardown
             pass
+
+    def _when_shown(self, page: str, refresh) -> None:
+        """Call *refresh* each time *page* is shown, for what other pages or programs change."""
+        hooks = self.__dict__.setdefault("_page_shown", {}).setdefault(page, [])
+        if refresh not in hooks:        # a page that failed is built again
+            hooks.append(refresh)
 
     def _ensure_page_built(self, name: str) -> None:
         """Construct a deferred page's widgets the first time it is shown.
@@ -3609,6 +3650,7 @@ class _SpinDoctorGUI:
             _walk_attach_combobox_typeahead(inner)
         except Exception:  # noqa: BLE001 - cosmetic affordances only
             pass
+        self._watch_game_pickers()
         # Sync the new page's pickers with the latest system scan/filter
         # and its help text with the View-menu toggle.
         try:
@@ -5621,6 +5663,7 @@ class _SpinDoctorGUI:
     # ── Setup tab ─────────────────────────────────────────────────────────────
 
     def _build_setup_tab(self, parent):
+        self._when_shown("Setup", self._refresh_setup_form)
         frame = self.ttk.Frame(parent, padding=12)
         intro_text = "Set your library paths and click Save. You can change them at any time."
         if getattr(self, "_dnd_available", False):
@@ -6953,7 +6996,7 @@ class _SpinDoctorGUI:
         empty: the next one in the list could be renamed or removed by mistake.
         Where an empty box means every game, its name stays, and the command
         says that there is no such game."""
-        for system_var, combo_attr, game_var, can_be_empty in _GAME_PICKERS:
+        for system_var, combo_attr, game_var, can_be_empty, _typed in _GAME_PICKERS:
             combo = getattr(self, combo_attr, None)
             if combo is None:
                 continue
@@ -9277,6 +9320,7 @@ class _SpinDoctorGUI:
             command=lambda: self._meta_game_var.set(""),
             width=2,
         ).pack(side="left")
+        self._last_game_button(game_row, "_meta_game_combo").pack(side="left", padx=(6, 0))
         # Populate game list when the system selection changes.
         self._meta_system_var.trace_add(
             "write", lambda *_: self._populate_meta_game_list()
@@ -12952,7 +12996,88 @@ class _SpinDoctorGUI:
             return
         games = self._load_games_for_system(system) if system else []
         combo["values"] = ([""] + games) if blank_entry else games
-        var.set(games[0] if select_first and games else "")
+        last = self._last_game(system)
+        var.set((last if last in games else games[0]) if select_first and games else "")
+
+    # ── the game last picked ──────────────────────────────────────────────────
+
+    def _last_game(self, system: str) -> str:
+        """The game last picked for *system* on any page."""
+        return getattr(self, "_last_games", {}).get(system, "")
+
+    def _remember_game(self, system: str, game: str) -> None:
+        """Let the other pages start with *game*.
+
+        They take it when they are shown, except where no game means every
+        game: there it is offered on a button (``_last_game_button``), since
+        filling it in would quietly cut the next run down to one game.
+        """
+        if system and game and game != _UC_EVERY_GAME:
+            self._last_games = getattr(self, "_last_games", {})
+            self._last_games[system] = game
+            self._refresh_last_game_buttons()
+
+    def _watch_game_pickers(self) -> None:
+        """Remember what is picked in every game dropdown built so far."""
+        watched = self._watched_game_pickers = getattr(self, "_watched_game_pickers", set())
+        for system_var, combo_attr, game_var, *_rest in _GAME_PICKERS:
+            combo = getattr(self, combo_attr, None)
+            if combo is None or combo_attr in watched:
+                continue
+            watched.add(combo_attr)
+            combo.bind("<<ComboboxSelected>>", lambda _e, s=system_var, g=game_var: self._remember_game(
+                getattr(self, s).get().strip(), getattr(self, g).get().strip()), add="+")
+
+    def _take_last_game(self) -> None:
+        """Show the game last picked in the dropdowns of the page being shown.
+
+        One with something typed for its game keeps that game.
+        """
+        page = self._nb.select()
+        for system_var, combo_attr, game_var, can_be_empty, typed in _GAME_PICKERS:
+            combo = getattr(self, combo_attr, None)
+            if combo is None or not can_be_empty or not str(combo).startswith(page + "."):
+                continue
+            game = self._last_game(getattr(self, system_var).get().strip())
+            names = [str(name) for name in combo["values"]]
+            # A list with an empty line offers "no game" as a choice of its own.
+            if (not game or getattr(self, game_var).get() == game
+                    or game not in names or "" in names
+                    or any(getattr(self, name).get().strip() for name in typed)):
+                continue
+            getattr(self, game_var).set(game)
+            combo.event_generate("<<ComboboxSelected>>")
+        self._refresh_last_game_buttons()
+
+    def _last_game_button(self, parent, combo_attr: str):
+        """A "Use <game>" button for a picker where no game means every game."""
+        system_var, game_var = next((s, g) for s, c, g, *_rest in _GAME_PICKERS if c == combo_attr)
+
+        def use() -> None:
+            getattr(self, game_var).set(self._last_game(getattr(self, system_var).get().strip()))
+            getattr(self, combo_attr).event_generate("<<ComboboxSelected>>")
+            self._refresh_last_game_buttons()
+
+        # In a frame of its own, which keeps its place while the button is away.
+        holder = self.ttk.Frame(parent)
+        button = self.ttk.Button(holder, command=use)
+        button._spindoctor_fills_a_box = True
+        self._last_game_buttons = getattr(self, "_last_game_buttons", {})
+        self._last_game_buttons[combo_attr] = (button, system_var, game_var)
+        getattr(self, game_var).trace_add("write", lambda *_a: self._refresh_last_game_buttons())
+        return holder
+
+    def _refresh_last_game_buttons(self) -> None:
+        for combo_attr, (button, system_var, game_var) in getattr(self, "_last_game_buttons", {}).items():
+            game = self._last_game(getattr(self, system_var).get().strip())
+            names = [str(name) for name in getattr(self, combo_attr)["values"]]
+            if game and game in names and getattr(self, game_var).get().strip() != game:
+                button.configure(text="Use " + (game if len(game) <= 32 else game[:31] + "…"))
+                if not button.winfo_manager():
+                    button.pack()
+            elif button.winfo_manager():
+                button.pack_forget()
+                button.master.configure(width=1)        # pack keeps the last size
 
     def _refresh_rename_games(self) -> None:
         self._fill_game_combo(
@@ -13337,6 +13462,7 @@ class _SpinDoctorGUI:
             uc_frame, text="(a game gets its own copy of the wheel's buttons)",
             foreground=_FG_DIM,
         ).grid(row=2, column=2, sticky="w", padx=(0, 6))
+        self._last_game_button(uc_frame, "_uc_game_combo").grid(row=3, column=2, sticky="w")
 
         self.ttk.Label(uc_frame, text="Color").grid(row=3, column=0, sticky="w", padx=6, pady=2)
         self._uc_color_var = self.tk.StringVar(value="White")
@@ -14823,6 +14949,7 @@ class _SpinDoctorGUI:
     # ── Test games page (spindoctor test) ─────────────────────────────────────
 
     def _build_test_games_tab(self, parent):
+        self._when_shown("Test games", self._refresh_test_results)
         cfg = load_config()
         frame = self.ttk.Frame(parent, padding=12)
         self._help_text(
@@ -15204,6 +15331,7 @@ class _SpinDoctorGUI:
     # ── Generate Media tab ────────────────────────────────────────────────────
 
     def _build_genmedia_tab(self, parent):
+        self._when_shown("Generate Media", self._gm_refresh_stages)     # History's undo lets a batch wait again
         frame = self.ttk.Frame(parent, padding=12)
         self._help_text(
             frame,

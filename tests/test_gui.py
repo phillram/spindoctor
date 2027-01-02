@@ -8644,6 +8644,7 @@ def test_opening_setup_shows_what_was_saved_elsewhere(monkeypatch, config_home):
     app._tab_base_names = ["Setup"]
     app._nb = SimpleNamespace(index=lambda _which: 0)
     app._ensure_page_built = Mock()
+    app._when_shown("Setup", app._refresh_setup_form)
 
     app._on_tab_changed()
 

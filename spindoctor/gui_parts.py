@@ -1,0 +1,239 @@
+"""Parts the window's pages are built from: folds, tables and menu buttons.
+
+Each takes the running ``_SpinDoctorGUI`` as *app*, for its Tk modules and its
+pixel and font helpers. Nothing here reads or changes the cabinet.
+"""
+from __future__ import annotations
+
+from typing import Callable, Iterable, Optional, Sequence, Tuple, Union
+
+CHECKED = "☑"
+UNCHECKED = "☐"
+# Row colors by state. The state is always in words too, never in color alone.
+ROW_COLORS = {"ok": "#8fd18f", "bad": "#ff8f8f", "warn": "#ffb070", "dim": "#aaaaaa"}
+
+
+class Fold:
+    """A titled part of a page that stays closed until it is clicked.
+
+    Pack ``frame`` on the page and put the widgets in ``body``. *hint* says what
+    is inside; :meth:`set_hint` changes it, in the warning color when something
+    inside needs attention. *on_open* runs the first time the fold opens, for
+    content that takes time to read.
+    """
+
+    def __init__(self, app, parent, title: str, *, hint: str = "", opened: bool = False,
+                 on_open: Optional[Callable[[], None]] = None) -> None:
+        self.title = title
+        self.is_open = False
+        self._on_open = on_open
+        self.frame = app.ttk.Frame(parent)
+        self.frame._spindoctor_fold = self
+        app.ttk.Separator(self.frame).pack(fill="x", pady=(8, 2))
+        header = app.ttk.Frame(self.frame)
+        header.pack(fill="x")
+        self.button = app.ttk.Button(header, style="Fold.TButton", command=self.toggle)
+        self.button.pack(side="left")
+        self._hint = app._responsive_label(header, text=hint)
+        self._hint.configure(style="Dim.TLabel")
+        self._hint.pack(side="left", fill="x", expand=True, padx=(8, 0))
+        self._hint.bind("<Button-1>", lambda _e: self.toggle())
+        self.body = app.ttk.Frame(self.frame, padding=(18, 2, 0, 4))
+        self.body._spindoctor_section = title
+        self._show()
+        if opened:
+            self.open()
+
+    def _show(self) -> None:
+        self.button.configure(text=("▾ " if self.is_open else "▸ ") + self.title)
+
+    def set_hint(self, text: str, *, attention: bool = False) -> None:
+        self._hint.configure(text=text, style="Warn.TLabel" if attention else "Dim.TLabel")
+
+    def open(self) -> None:
+        if self.is_open:
+            return
+        self.is_open = True
+        self.body.pack(fill="x")
+        self._show()
+        on_open, self._on_open = self._on_open, None
+        if on_open is not None:
+            on_open()
+
+    def close(self) -> None:
+        if self.is_open:
+            self.is_open = False
+            self.body.pack_forget()
+            self._show()
+
+    def toggle(self) -> None:
+        self.close() if self.is_open else self.open()
+
+
+class Table:
+    """A list with named columns, a scrollbar, and a line that says why it is empty.
+
+    *columns* are ``(key, heading, width)`` or ``(key, heading, width, stretch)``,
+    with the width in 96-DPI pixels. A column that doesn't stretch grows to twice
+    that for a longer text. The list is as tall as its rows, between two and *height*. With *checks*, a first column of boxes is toggled by a click or
+    the space bar, and ``checked()`` gives the ids of the checked rows.
+
+    Pack ``frame``; ``tree`` is the Treeview.
+    """
+
+    def __init__(self, app, parent, columns: Sequence[Tuple], *, height: int = 8,
+                 selectmode: str = "browse", empty: str = "", checks: bool = False,
+                 on_check: Optional[Callable[[], None]] = None) -> None:
+        self.checks, self._on_check, self._height = checks, on_check, max(2, height)
+        keys = (["_check"] if checks else []) + [column[0] for column in columns]
+        self._app, self._columns, self._longest = app, [], {}
+        self.frame = app.ttk.Frame(parent)
+        # A Treeview asks for the widths its columns were stretched to: the page
+        # could then never get narrower again, and scrolled sideways instead.
+        self.frame.pack_propagate(False)
+        self.tree = app.ttk.Treeview(
+            self.frame, columns=keys, show="headings", height=2, selectmode=selectmode,
+        )
+        self.tree._spindoctor_table = self
+        if checks:
+            width = app._cell_width(CHECKED)
+            self.tree.heading("_check", text="")
+            self.tree.column("_check", width=width, minwidth=width, stretch=False, anchor="center")
+        for key, heading, width, *stretch in columns:
+            stretches = bool(stretch[0]) if stretch else False
+            self.tree.heading(key, text=heading, anchor="w")
+            self.tree.column(key, stretch=stretches)
+            self._columns.append((key, heading, width, stretches))
+        for state, color in ROW_COLORS.items():
+            self.tree.tag_configure(state, foreground=color)
+        self._bar = app._vertical_scrollbar(self.frame, self.tree)
+        self.tree.pack(side="left", fill="both", expand=True)
+        self._empty = app.ttk.Label(self.frame, style="TableEmpty.TLabel", text=empty,
+                                    justify="left", anchor="w")
+        self.tree.bind("<Configure>", self._wrap_empty, add="+")
+        self.tree.bind("<<ThemeChanged>>", lambda _e: self._size(), add="+")     # another UI scale
+        self._widths: dict = {}
+        if checks:
+            self.tree.bind("<Button-1>", self._clicked, add="+")
+            self.tree.bind("<space>", self._space, add="+")
+        self._fit()
+
+    # -- rows --------------------------------------------------------------
+    def fill(self, rows: Iterable[Tuple[str, Sequence]], *, tags: Optional[dict] = None,
+             checked: Iterable[str] = ()) -> None:
+        """Show *rows* (``(id, values)``), keeping the selection and the view.
+
+        *tags* maps an id to a row state of :data:`ROW_COLORS`.
+        """
+        rows = list(rows)
+        picked, top = set(self.tree.selection()), self.tree.yview()[0]
+        checked, tags = set(checked), tags or {}
+        self.tree.delete(*self.tree.get_children())
+        for iid, values in rows:
+            box = [CHECKED if iid in checked else UNCHECKED] if self.checks else []
+            self.tree.insert("", "end", iid=iid, values=box + list(values),
+                             tags=(tags[iid],) if tags.get(iid) else ())
+        for place, (key, *_column) in enumerate(self._columns):
+            texts = {str(values[place]) for _iid, values in rows if len(values) > place}
+            self._longest[key] = sorted(texts, key=len)[-3:]
+        self._fit()
+        kept = [iid for iid, _values in rows if iid in picked]
+        if kept:
+            self.tree.selection_set(kept)
+            self.tree.focus(kept[0])
+        self.tree.yview_moveto(top)
+
+    def set_empty(self, text: str) -> None:
+        """The line shown while there are no rows, such as "Reading…" or why none were found."""
+        self._empty.configure(text=text)
+        self._fit()
+
+    def checked(self) -> "list[str]":
+        return [iid for iid in self.tree.get_children() if self.tree.set(iid, "_check") == CHECKED]
+
+    def set_checked(self, iid: str, on: bool) -> None:
+        self.tree.set(iid, "_check", CHECKED if on else UNCHECKED)
+
+    # -- looks -------------------------------------------------------------
+    def _fit(self) -> None:
+        count = len(self.tree.get_children())
+        self.tree.configure(height=min(max(2, count), self._height))
+        if count > self._height:
+            if not self._bar.winfo_manager():
+                self._bar.pack(side="right", fill="y", before=self.tree)
+        else:
+            self._bar.pack_forget()
+        if count or not str(self._empty.cget("text")):
+            self._empty.place_forget()
+        else:
+            self._empty.place(in_=self.tree, relx=0, rely=0.5, x=10, y=8, anchor="w")
+        self._size()
+
+    def _size(self) -> None:
+        """Make the columns fit their text, and ask for that much room."""
+        measure, scaled = self._app._cell_width, self._app._px
+        total = self._app._px(4) + (int(self.tree.column("_check", "width")) if self.checks else 0)
+        for key, heading, width, stretches in self._columns:
+            least, wanted = measure(heading), scaled(width)
+            if not stretches:
+                wanted = max([wanted] + [min(measure(text), 2 * wanted) for text in self._longest.get(key, ())])
+            wanted = max(wanted, least)
+            if self._widths.get(key) != wanted:     # else it stays as it was dragged
+                self._widths[key] = wanted
+                self.tree.column(key, width=wanted, minwidth=least)
+            total += wanted
+        if self._bar.winfo_manager():
+            total += self._bar.winfo_reqwidth()
+        self.frame.configure(width=total, height=self.tree.winfo_reqheight())
+
+    def _wrap_empty(self, event) -> None:
+        self._empty.configure(wraplength=max(1, event.width - 20))
+
+    # -- check boxes -------------------------------------------------------
+    def _toggle(self, iids: Sequence[str]) -> None:
+        on = not all(self.tree.set(iid, "_check") == CHECKED for iid in iids)
+        for iid in iids:
+            self.set_checked(iid, on)
+        if self._on_check is not None:
+            self._on_check()
+
+    def _clicked(self, event):
+        if self.tree.identify_column(event.x) != "#1" or self.tree.identify_region(event.x, event.y) != "cell":
+            return None
+        iid = self.tree.identify_row(event.y)
+        if not iid:
+            return None
+        self.tree.focus_set()
+        self._toggle([iid])
+        return "break"          # the box only: the selected row stays as it is
+
+    def _space(self, _event):
+        iids = self.tree.selection() or ((self.tree.focus(),) if self.tree.focus() else ())
+        if iids:
+            self._toggle(iids)
+        return "break"
+
+
+MenuItems = Sequence[Optional[Tuple[str, Callable[[], None]]]]
+
+
+def menu_button(app, parent, text: str, items: Union[MenuItems, Callable[[], MenuItems]]):
+    """A button that opens a list of actions. *items* are ``(label, command)``, or None
+    for a line between two groups; a callable is asked each time the list opens."""
+    button = app.ttk.Menubutton(parent, text=text)
+    menu = app.tk.Menu(button, tearoff=0)
+    button.configure(menu=menu)
+    button._spindoctor_menu = menu
+
+    def fill() -> None:
+        menu.delete(0, "end")
+        for item in items() if callable(items) else items:
+            if item is None:
+                menu.add_separator()
+            else:
+                menu.add_command(label=item[0], command=item[1])
+
+    fill()
+    if callable(items):
+        menu.configure(postcommand=fill)
+    return button

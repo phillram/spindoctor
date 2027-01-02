@@ -13,10 +13,16 @@ systems or games outside SpinDoctor. The bottom Output panel shows
 commands, progress and errors; History retains this session's runs.
 The mouse wheel scrolls the page, also over a dropdown or a number box.
 The sidebar navigation scrolls independently, keeping Apply and System visible.
+Above the selector, **(not used here)** marks the pages that do nothing with it.
 Keyboard focus brings off-screen controls into view. Wide pages expose a
 horizontal scrollbar when needed so controls remain reachable on small screens.
 Output follows new messages while you are at the bottom; scroll up to read
 without being pulled back down, then return to the bottom to resume following.
+
+Pages also share the game you picked last for that system: pick one on Games, and
+Custom Wheels and Maintenance start with it. Where no game means every game, such
+as on Metadata & Media, **Use (game)** offers it instead, so a run never covers
+less than the page says.
 
 **Apply changes** starts off on every launch. It adds `--apply` to supported
 actions, not a universal write lock: configuration, lists and helper-file
