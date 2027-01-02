@@ -60,7 +60,8 @@ keeps hidden wheels hidden. It stops if a name isn't on the menu or a wheel is
 left out (`--rest end` keeps those at the end). A wheel added later goes last;
 move it into place with `mainmenu reorder`.
 
-`game remove` removes a database entry, not the ROM. For PC entries add
+`game remove` removes a database entry, not the ROM, so the next `update-db` or
+`add-pc-system` adds the game again. `ignore add` keeps it off. For PC entries add
 `--remove-pclauncher` to remove the launcher too. Close HyperSpin before
 `wheel-start --apply`.
 

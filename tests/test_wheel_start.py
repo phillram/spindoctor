@@ -349,6 +349,7 @@ def test_gui_table_shows_and_sets_where_wheels_start(cabinet, monkeypatch):
     from tests.test_gui import _build_gui_for_test
 
     app, _tk = _build_gui_for_test(monkeypatch)
+    monkeypatch.setattr(app, "_run_background", lambda work, done, _error: done(work()))
     try:
         app._ws_refresh()
         tree = app._ws_tree
@@ -414,7 +415,64 @@ def test_gui_table_shows_and_sets_where_wheels_start(cabinet, monkeypatch):
         app._ws_mode_var.set("Random game")
         tree.selection_set("2")
         app._ws_apply(all_wheels=False)
+        assert "No settings file" in prompts[-1] and "No Settings Wheel" in prompts[-1]
+        tree.selection_set()
+        app._ws_apply(all_wheels=False)
         assert "Select one or more wheels" in prompts[-1] and len(ran) == 3
+    finally:
+        app.root.destroy()
+
+
+def test_gui_keeps_a_start_on_that_was_picked(cabinet, monkeypatch):
+    from tests.test_gui import _build_gui_for_test
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._ws_refresh(app._ws_read(config_mod.load_config()))
+        box = next(w for w in _below(app.root) if str(w.cget("textvariable") if "textvariable" in w.keys() else "")
+                   == str(app._ws_mode_var))
+        app._ws_mode_var.set("First game")
+        box.event_generate("<<ComboboxSelected>>")
+        app._ws_tree.selection_set("0")     # starts on a random game
+        app._ws_on_select()
+        assert app._ws_mode_var.get() == "First game"
+
+        # Written, it is no longer a pending choice: Start on follows the table again.
+        monkeypatch.setattr(app, "_run_cli", lambda _bin, _args, on_complete: on_complete(0))
+        monkeypatch.setattr(app.messagebox, "askyesno", lambda *_a: True)
+        for apply, shown in ((False, "First game"), (True, "Last game it was on")):
+            app._global_apply_var.set(apply)
+            app._ws_apply(all_wheels=False)
+            app._ws_tree.selection_set("1")
+            app._ws_on_select()
+            assert app._ws_mode_var.get() == shown
+            app._ws_tree.selection_set("0")
+            app._ws_on_select()
+    finally:
+        app.root.destroy()
+
+
+def _below(widget):
+    for child in widget.winfo_children():
+        yield child
+        yield from _below(child)
+
+
+def test_gui_reads_where_wheels_start_off_the_tk_thread(cabinet, monkeypatch):
+    from tests.test_gui import _build_gui_for_test
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    waiting = []
+    monkeypatch.setattr(app, "_run_background", lambda work, done, _error: waiting.append((work, done)))
+    try:
+        app._ws_refresh()
+        assert _table(app) == []
+        app._ws_refresh()
+        (_old, show_old), (read, show) = waiting
+        show(read())
+        assert len(_table(app)) == 3
+        show_old(([], "older"))             # finished late: the newer one stays
+        assert len(_table(app)) == 3
     finally:
         app.root.destroy()
 
@@ -423,6 +481,7 @@ def test_gui_table_says_why_it_is_empty(cabinet, monkeypatch):
     from tests.test_gui import _build_gui_for_test
 
     app, _tk = _build_gui_for_test(monkeypatch)
+    monkeypatch.setattr(app, "_run_background", lambda work, done, _error: done(work()))
     try:
         menu = cabinet["hs"] / "Databases" / "Main Menu" / "Main Menu.xml"
         menu.write_text("<menu><game name=", encoding="utf-8")            # cut short

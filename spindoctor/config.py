@@ -285,6 +285,9 @@ class Config:
     gui_window_maximized: bool = False
     # The last page by name ("" = open the default page).
     gui_last_active_page: str = ""
+    # The folder `install-tools --output-dir` put Tools-menu helpers in, so
+    # `uninstall-tools` finds them. Empty: none there, or the default folder.
+    tools_menu_dir: str = ""
     # User-chosen ScreenScraper region preferences for the Curate tab.
     # Restored on next launch; empty list falls back to top-level
     # region_preferences. Action mode (archive/delete) is NOT persisted.
@@ -726,6 +729,13 @@ def save_config(config: Config) -> None:
     reset_override_cache()
 
 
+def rom_extensions_of(text: str) -> list[str]:
+    """The file types in *text*, as ``.ext``, however they are written:
+    ``zip,7z``, ``.iso; .bin``, ``*.zip *.7z``, or RocketLauncher's ``zip|7z``."""
+    types = (part.lstrip("*.") for part in re.split(r"[\s,;|]+", text))
+    return list(dict.fromkeys(f".{t}" for t in types if t))
+
+
 def get_rom_extensions(system_name: str) -> list[str]:
     """SpinDoctor's ROM extension list for a system folder named *system_name*.
 
@@ -738,9 +748,10 @@ def get_rom_extensions(system_name: str) -> list[str]:
     """
     # User override wins
     ovr = get_system_overrides().get(system_name, {})
-    if isinstance(ovr.get("rom_extensions"), list) and ovr["rom_extensions"]:
-        return [str(e) if str(e).startswith(".") else f".{e}"
-                for e in ovr["rom_extensions"]]
+    if isinstance(ovr.get("rom_extensions"), list):
+        saved = rom_extensions_of(",".join(str(e) for e in ovr["rom_extensions"]))
+        if saved:
+            return saved
 
     from ._rom_extensions_esde import ESDE_ROM_EXTENSIONS
 

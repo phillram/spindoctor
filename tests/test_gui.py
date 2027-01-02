@@ -2420,6 +2420,29 @@ def test_run_preflight_dispatches_three_step_chain(monkeypatch):
     assert app._chain_progress is None
 
 
+@pytest.mark.parametrize("bad, ending", [
+    ((), "Wheel refresh complete."),
+    (("spindoctor-fav", "spindoctor-stats"), "Wheel refresh finished with problems: Favorites and Most Played."),
+])
+def test_one_failing_wheel_does_not_stop_the_others(monkeypatch, bad, ending):
+    app = object.__new__(gui._SpinDoctorGUI)
+    app._proc = None
+    app._append_output, app._set_status = Mock(), Mock()
+    app._global_verbose_var, app._global_apply_var = _Value(False), _Value(True)
+    app._wheel_fav_var, app._wheel_recent_var, app._wheel_stats_var = _Value(True), _Value(True), _Value(True)
+    monkeypatch.setattr(app, "_confirm_wheel_binary_versions", lambda _binaries: True)
+    ran = []
+
+    def run_cli(binary, _args, on_complete):
+        ran.append((binary, app._chain_progress))
+        on_complete(1 if binary in bad else 0)
+    monkeypatch.setattr(app, "_run_cli", run_cli)
+    app._refresh_all_wheels()
+    assert ran == [("spindoctor-fav", (1, 3)), ("spindoctor-recent", (2, 3)), ("spindoctor-stats", (3, 3))]
+    assert app._set_status.call_args.args[0].startswith(ending)
+    assert app._chain_progress is None
+
+
 def test_register_path_drop_target_no_op_without_tkdnd(monkeypatch):
     """When `tkinterdnd2` isn't available, `_register_path_drop_target`
     must silently no-op rather than raising. This is the most common
@@ -3539,7 +3562,7 @@ def _fixexe_gui(monkeypatch, roms):
 def test_fix_exe_lists_are_read_in_the_background_and_late_ones_dropped(monkeypatch, tmp_path):
     app = _fixexe_gui(monkeypatch, [tmp_path / "PC Games" / "Hades", tmp_path / "Steam" / "Celeste"])
     monkeypatch.setattr(gui, "load_config",
-                        lambda: SimpleNamespace(roms_dir=str(tmp_path), databases_dir=tmp_path / "none"))
+                        lambda: SimpleNamespace(roms_dir=str(tmp_path), databases_dir=tmp_path / "none", rocketlauncher_dir=""))
     later = _Later(monkeypatch, app)
     app._fixexe_system_var.set("PC Games")
     app._refresh_fixexe_games()
@@ -3564,7 +3587,7 @@ def test_fix_exe_lists_are_read_in_the_background_and_late_ones_dropped(monkeypa
 
 def test_fix_exe_keeps_a_program_picked_before_the_list_is_in(monkeypatch, tmp_path):
     app = _fixexe_gui(monkeypatch, [tmp_path / "PC Games" / "Hades"])
-    monkeypatch.setattr(gui, "load_config", lambda: SimpleNamespace(roms_dir=str(tmp_path)))
+    monkeypatch.setattr(gui, "load_config", lambda: SimpleNamespace(roms_dir=str(tmp_path), rocketlauncher_dir=""))
     own = str(tmp_path / "elsewhere" / "launcher.exe")
     app.filedialog = SimpleNamespace(askopenfilename=lambda **_k: own)
     later = _Later(monkeypatch, app)
@@ -3585,7 +3608,8 @@ def test_fix_exe_list_is_read_again_when_setup_changes_during_the_first_read(mon
     app = _fixexe_gui(monkeypatch, [tmp_path / "new" / "PC Games" / "Hades"])
     roms = ["old"]
     monkeypatch.setattr(gui, "load_config",
-                        lambda: SimpleNamespace(roms_dir=str(tmp_path / roms[0]), databases_dir=tmp_path / "none"))
+                        lambda: SimpleNamespace(roms_dir=str(tmp_path / roms[0]), databases_dir=tmp_path / "none",
+                                                rocketlauncher_dir=""))
     later = _Later(monkeypatch, app)
     app._games_system_var = app._fixexe_system_var
     app._games_system_var.set("PC Games")
@@ -3605,6 +3629,26 @@ def test_fix_exe_list_is_read_again_when_setup_changes_during_the_first_read(mon
     monkeypatch.setattr(app, "_push_current_system", lambda **_k: app._refresh_fixexe_games())
     app._apply_system_filter(initialize=True)
     assert len(later.jobs) == 1
+
+
+def test_fix_lists_pc_games_installed_outside_the_rom_folder(monkeypatch, tmp_path, config_home):
+    """Their list was empty, and Apply fix said "Select a system and game first"."""
+    from tests.harness.cabinet import build_cabinet, write_config
+
+    cab = build_cabinet(tmp_path / "Cab")
+    write_config(cab)
+    app = _fixexe_gui(monkeypatch, [])
+    monkeypatch.setattr(app, "_run_background", _run_now)
+    app._fixexe_system_var.set("PC Games")
+    app._refresh_fixexe_games()
+    assert app._fixexe_game_combo["values"] == ["Space Garden", "Tiny Racer"]
+    assert app._fixexe_path_var.get() == str(cab.root / "PC" / "Space Garden" / "SpaceGarden.exe")
+
+    app._fixexe_system_var.set("MAME")
+    app._refresh_fixexe_games()
+    app._run_fixexe()
+    assert "MAME has no game that PCLauncher starts" in app._flash_validation.call_args.args[0]
+    app._run_cli.assert_not_called()
 
 
 def _cute_gui(monkeypatch):
@@ -5137,12 +5181,13 @@ def test_picking_a_row_picks_the_game_to_rename_and_fix(monkeypatch, tmp_path):
     """With one game highlighted, Rename and Apply fix acted on another."""
     app = _fixexe_gui(monkeypatch, [tmp_path / "PC Games" / name for name in ("Celeste", "Hades Two")])
     monkeypatch.setattr(gui, "load_config",
-                        lambda: SimpleNamespace(roms_dir=str(tmp_path), databases_dir=tmp_path / "none"))
+                        lambda: SimpleNamespace(roms_dir=str(tmp_path), databases_dir=tmp_path / "none", rocketlauncher_dir=""))
     later = _Later(monkeypatch, app)
     app._rename_system_var = app._gwm_system_var = app._fixexe_system_var
     app._rename_game_var, app._rename_to_var, app._rename_game_combo = _Value(), _Value("New"), {}
     app._gwm_loaded_system = "PC Games"
     monkeypatch.setattr(app, "_load_games_for_system", lambda _system: ["Celeste", "Hades: Two", "Elsewhere"])
+    monkeypatch.setattr("spindoctor.edit.plan_rename", lambda *_a, **_k: SimpleNamespace(warnings=[]))
     row = ["2"]
     app._gwm_tree = SimpleNamespace(selection=lambda: row)
     app._gwm_data = [{"name": name} for name in ("Celeste", "Hades: Two", "Elsewhere")]
@@ -5153,11 +5198,13 @@ def test_picking_a_row_picks_the_game_to_rename_and_fix(monkeypatch, tmp_path):
     while later.jobs:                           # the folders are read after the row was picked
         later.finish()
     app._run_rename_or_clone("rename")
+    later.finish()                              # what the rename would change
     app._run_fixexe()
     row[0] = "3"                                # a game with no folder here
     app._gwm_pick_game()
     later.finish()
     app._run_rename_or_clone("rename")
+    later.finish()
     app._run_fixexe()
     assert [c.args[1] for c in app._run_cli.call_args_list] == [
         ["rename", "--system", "PC Games", "--game", "Hades: Two", "--to", "New", "--apply"],
@@ -5191,34 +5238,69 @@ def test_gwm_remove_no_pclauncher_flag_when_unchecked(monkeypatch):
     assert "--remove-pclauncher" not in ran[0]
 
 
-def test_gwm_remove_dry_run_shows_pclauncher_note(monkeypatch):
-    """Dry-run path mentions PCLauncher INI removal when checkbox is checked."""
+def test_a_games_page_preview_runs_the_command(monkeypatch):
+    """The page wrote its own previews, so they never reached History."""
     app = object.__new__(gui._SpinDoctorGUI)
     app._gwm_tree = SimpleNamespace(selection=lambda: ("1",))
-    app._global_apply_var = _Value(False)
-    app._gwm_remove_pclauncher_var = _Value(False)
+    app._global_apply_var, app._gwm_remove_pclauncher_var = _Value(False), _Value(True)
     app.messagebox = SimpleNamespace(askyesno=Mock())
-    app._gwm_data = [{"name": "Peglin", "description": "Peglin", "pos": 1}]
+    app._gwm_data = [{"name": "Peglin", "description": "Peglin"}]
     app._gwm_loaded_system = "PC Games"
-
-    app._global_apply_var.set(False)   # dry-run
-    app._gwm_remove_pclauncher_var.set(True)
-
-    ran: list[list[str]] = []
-    monkeypatch.setattr(app, "_run_cli",
-                        lambda binary, args, on_complete=None: ran.append(args))
-    statuses: list[str] = []
-    monkeypatch.setattr(app, "_set_status", lambda msg: statuses.append(msg))
-    outputs: list[str] = []
-    monkeypatch.setattr(app, "_append_output", lambda msg: outputs.append(msg))
-
+    app._gwm_dirty, app._gwm_drafts = True, {}
+    ran = []
+    monkeypatch.setattr(app, "_run_cli", lambda _binary, args, on_complete: ran.append(args) or on_complete(0) or True)
     app._gwm_remove()
+    app._gwm_save_order()
+    assert ran[0] == ["game", "remove", "--system", "PC Games", "Peglin", "--verbose", "--remove-pclauncher"]
+    assert ran[1][:5] == ["game", "save-order", "--system", "PC Games", "--order-file"] and "--apply" not in ran[1]
+    app.messagebox.askyesno.assert_not_called()
+    # Nothing was removed or saved.
+    assert app._gwm_data and app._gwm_dirty and app._gwm_remove_pclauncher_var.get()
 
-    # Must not shell out in dry-run.
-    assert ran == []
-    # Status and output must mention PCLauncher.
-    assert any("PCLauncher" in s for s in statuses), statuses
-    assert any("remove-pclauncher" in o for o in outputs), outputs
+
+@pytest.mark.parametrize("answer", [True, False])
+def test_rename_asks_when_the_game_may_not_start_after_it(monkeypatch, tmp_path, config_home, answer):
+    from tests.harness.cabinet import build_cabinet, write_config
+
+    write_config(build_cabinet(tmp_path / "Cab"))
+    app = _process_gui(monkeypatch)
+    monkeypatch.setattr(app, "_run_background", _run_now)
+    app._rename_system_var, app._rename_game_var, app._rename_to_var = _Value("MAME"), _Value("pacman"), _Value("Pac Man")
+    app._global_apply_var, app._run_cli = _Value(True), Mock()
+    app.messagebox.askyesno = Mock(return_value=answer)
+    app._run_rename_or_clone("rename")
+    assert "MAME knows a game by the name of its zip file" in app.messagebox.askyesno.call_args.args[1]
+    assert app._run_cli.called is answer
+    app._run_cli.reset_mock()
+    app.messagebox.askyesno.reset_mock()
+    app._rename_system_var.set("Nintendo Entertainment System")
+    app._rename_game_var.set("Pixel Rally (Europe)")
+    app._run_rename_or_clone("rename")
+    app.messagebox.askyesno.assert_not_called()
+    assert app._run_cli.call_args.args[1][-1] == "--apply"
+
+
+@pytest.mark.parametrize("press, command", [
+    (lambda app: app._gwm_remove(), ["game", "remove", "--system", "-sys", "--apply", "--verbose", "--", "-game"]),
+    (lambda app: app._fav_add(), ["fav", "add", "--wheel", "own", "--apply", "--", "-sys", "-game"]),
+    (lambda app: app._fav_remove(), ["fav", "remove", "--wheel", "both", "--apply", "--", "-sys", "-game"]),
+    (lambda app: app._run_fixexe(), ["pc-fix-exe", "--apply", "--", "-sys", "-game"]),
+    (lambda app: app._run_mainmenu_action("add"), ["mainmenu", "add", "--apply", "--", "-sys"]),
+    (lambda app: app._run_organize_undo(), ["organize", "--undo", "--", "-sys"]),
+])
+def test_a_name_that_starts_with_a_dash_is_no_option(monkeypatch, press, command):
+    app = _process_gui(monkeypatch)
+    for name in ("fav_system", "fixexe_system", "mainmenu_system", "organize_system"):
+        setattr(app, f"_{name}_var", _Value("-sys"))
+    for name in ("fav_rom", "fixexe_game"):
+        setattr(app, f"_{name}_var", _Value("-game"))
+    app._fixexe_path_var, app._fixexe_game_combo = _Value(), {"values": ["-game"]}
+    app._gwm_tree = SimpleNamespace(selection=lambda: ("1",))
+    app._gwm_data, app._gwm_loaded_system = [{"name": "-game", "description": ""}], "-sys"
+    app._global_apply_var, app.messagebox.askyesno = _Value(True), lambda *_a, **_k: True
+    app._run_cli = Mock()
+    press(app)
+    assert app._run_cli.call_args.args[1] == command
 
 
 def test_sidebar_help_toggle_shows_and_hides_every_help_text(monkeypatch):
@@ -7132,6 +7214,70 @@ def test_fav_add_sends_the_picked_wheel(monkeypatch, label, wheel):
         app.root.destroy()
 
 
+def test_main_menu_buttons_ask_only_when_they_write(monkeypatch, config_home):
+    app = _process_gui(monkeypatch)
+    app._mainmenu_system_var = _Value("NES")
+    app._global_apply_var = _Value(False)
+    app._run_cli = Mock()
+    app.messagebox.askyesno = Mock(return_value=False)
+    app._run_mainmenu_action("add")
+    app.messagebox.askyesno.assert_not_called()
+    app._run_cli.assert_called_once_with("spindoctor", ["mainmenu", "add", "NES"])
+    app._global_apply_var.set(True)
+    app._run_mainmenu_action("add")
+    app._run_mainmenu_action("remove")
+    asked = [call.args[1] for call in app.messagebox.askyesno.call_args_list]
+    assert asked[0].startswith("Add 'NES' to the main menu?")
+    assert asked[1].startswith("Remove 'NES' from the main menu?")
+    assert app._run_cli.call_count == 1
+
+
+def test_system_pickers_leave_out_what_has_no_games(monkeypatch):
+    app = _process_gui(monkeypatch)
+    app._push_current_system = Mock()
+    app._system_scan = (("Favorites", "Main Menu", "NES", "Toolkit"), frozenset({"nes", "favorites", "toolkit"}))
+    combos = {}
+    for name in ("current", "mainmenu", "fav", "ovr", "organize", "tools_wheel"):
+        combos[name] = {}
+        combo = Mock(spec=["bind", "__setitem__"])
+        combo.__setitem__ = lambda _self, _key, values, into=combos[name]: into.update(values=values)
+        middle = "" if name == "tools_wheel" else "_system"
+        setattr(app, f"_{name}{middle}_combo", combo)
+        setattr(app, f"_{name}{middle}_var", _Value(""))
+    app._apply_system_filter()
+    offered = {name: list(found["values"]) for name, found in combos.items()}
+    assert "Main Menu" in offered["current"]            # its themes and media are edited there
+    assert offered["fav"] == ["NES"]
+    for name in ("mainmenu", "ovr", "organize", "tools_wheel"):
+        assert offered[name] == ["Favorites", "NES", "Toolkit"]
+    assert app._tools_wheel_var.get() == "Toolkit"
+
+    # On the menu all the same: it can be taken off. No Toolkit wheel: none is picked.
+    app._system_scan = (("Main Menu", "NES"), frozenset({"nes", "main menu"}))
+    app._tools_wheel_var.set("")
+    app._apply_system_filter()
+    assert list(combos["mainmenu"]["values"]) == ["Main Menu", "NES"]
+    assert app._tools_wheel_var.get() == ""
+
+
+@pytest.mark.parametrize("raw, minutes", [
+    ("", None), ("2", 2), ("1.5", 1.5), ("1440", 1440), ("1441", -1), ("99999", -1), ("²", -1), ("-1", -1),
+])
+def test_the_wait_is_minutes_the_command_takes(monkeypatch, raw, minutes):
+    app = _process_gui(monkeypatch)
+    app._flash_validation = Mock()
+    assert app._parse_autorun_delay(_Value(raw)) == minutes
+    assert app._flash_validation.called is (minutes == -1)
+
+
+@pytest.mark.parametrize("hyperspin_dir, says", [("", "set the HyperSpin folder"), ("cab", "there is no ")])
+def test_an_empty_main_menu_table_says_why(monkeypatch, config_home, tmp_path, hyperspin_dir, says):
+    app = _setup_gui(monkeypatch, config_home, hyperspin_dir=hyperspin_dir and str(tmp_path / hyperspin_dir))
+    app._mm_repopulate_tree = Mock()
+    app._mm_refresh()
+    assert says in app._flash_status.call_args.args[0]
+
+
 @pytest.mark.parametrize("apply_on", [False, True])
 def test_fav_buttons_follow_apply_changes(monkeypatch, apply_on):
     """Manage favorites Add/Remove only save with Apply changes on."""
@@ -7164,9 +7310,12 @@ def test_fav_remove_takes_the_game_off_both_lists(monkeypatch):
         monkeypatch.setattr(app, "_run_cli", run)
         app._global_apply_var.set(False)
         app._fav_remove()
-        assert "Doom wheel's favorites" in asks[0]
+        assert asks == []      # a preview removes nothing
         run.assert_called_once_with(
             "spindoctor", ["fav", "remove", "Doom", "Doom II", "--wheel", "both"])
+        app._global_apply_var.set(True)
+        app._fav_remove()
+        assert "Doom wheel's favorites" in asks[0] and "--apply" not in asks[0]
     finally:
         app.root.destroy()
 
@@ -7302,6 +7451,32 @@ def test_unsaved_game_order_survives_a_system_round_trip(monkeypatch, tmp_path):
         app._gwm_load()
         assert [g["name"] for g in app._gwm_data] == ["orbit", "pixel"]
         assert not app._gwm_dirty
+    finally:
+        app.root.destroy()
+
+
+def test_alt_arrow_keys_move_only_the_row(monkeypatch):
+    """Tk's own arrow key ran too, from the row clicked last: after Move up or Go
+    that was another game, which the next Alt+Down then moved."""
+    import re
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app.root.update()
+        app._gwm_data = [{"name": n, "description": n} for n in "abcd"]
+        app._mm_data = [{"system": n, "enabled": "Yes"} for n in "abcd"]
+        for prefix in ("gwm", "mm"):
+            getattr(app, f"_{prefix}_repopulate_tree")()
+            tree = getattr(app, f"_{prefix}_tree")
+            tree.selection_set("1")
+            tree.focus("1")                         # as a click does
+            getattr(app, f"_{prefix}_goto_var").set("3")
+            getattr(app, f"_{prefix}_move_to_pos")()
+            for key, row in (("<Alt-Up>", "2"), ("<Alt-Down>", "3")):
+                handler = re.search(r"\[(\S+)", tree.bind(key)).group(1)
+                assert tree.tk.call(handler, "event") == "break"
+                assert tree.selection() == (row,) and tree.focus() == row
+                assert tree.item(row, "values")[1] == "a"
     finally:
         app.root.destroy()
 

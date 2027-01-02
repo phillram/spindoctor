@@ -61,7 +61,7 @@ def wheel(isolated_config, tmp_path):
         return " ".join(result.output.split())
 
     build.fix = lambda game, *extra, code=0: invoke(["pc-fix-exe", system, game, *extra], code)
-    build.run, build.dirs, build.system = run, dirs, system
+    build.run, build.invoke, build.dirs, build.system = run, invoke, dirs, system
     build.own = lambda: {p.stem: p.read_text(encoding="utf-8") for p in (inis / system).glob("*.ini")}
     build.games = lambda: sorted(re.findall(r'<game name="([^"]+)"', database.read_text(encoding="utf-8")))
     build.settings = lambda: (dirs["rl"] / "Settings" / system / "Emulators.ini").read_text(encoding="utf-8")
@@ -168,6 +168,36 @@ def test_apply_fix_refuses_a_program_that_is_not_there(wheel):
     for extra in ((), ("--apply",)):
         assert "There is no such program" in wheel.fix("Hades", "--exe", missing, *extra, code=1)
     assert wheel.own() == before
+
+
+def test_apply_fix_is_only_for_games_pclauncher_starts(wheel):
+    """It wrote a PCLauncher INI for a MAME game, which never reads one."""
+    port = str(wheel.dirs["port"] / "doom.exe")
+    wheel(["pacman.zip"], ["pacman", "Doom"])
+    settings = wheel.dirs["rl"] / "Settings" / wheel.system
+    (settings / "Emulators.ini").write_text("[ROMS]\nDefault_Emulator=MAME\nRom_Path=X\n", encoding="utf-8")
+    assert "RocketLauncher starts pacman with MAME" in wheel.fix("pacman", "--exe", port, "--apply", code=1)
+    assert wheel.own() == {}
+    (settings / "Games.ini").write_text("[Doom]\nEmulator=PCLauncher\n", encoding="utf-8")
+    wheel.fix("Doom", "--exe", port, "--apply")     # the one game PCLauncher does start
+    assert port in wheel.own()["Doom"]
+
+
+def test_apply_fix_finds_the_programs_of_a_game_installed_elsewhere(wheel):
+    port = wheel.dirs["port"]
+    (port / "config.exe").touch()
+    wheel([], ["Doom"], {"Doom": f"Application={port / 'config.exe'}\nWorkingFolder={port}"})
+    wheel.fix("Doom", "--apply")
+    assert f"Application={port / 'doom.exe'}" in wheel.own()["Doom"]
+
+
+def test_an_ignored_game_is_not_put_back_by_a_scan(wheel):
+    wheel(["Removed/Removed.exe", "New/New.exe"], ["Removed"])
+    assert "puts it back on the wheel" in wheel.invoke(
+        ["game", "remove", "--system", wheel.system, "Removed", "--apply"], 0)
+    wheel.invoke(["ignore", "add", "--system", wheel.system, "Removed"], 0)
+    assert "Removed: on the ignore list" in wheel.run("add-pc-system", "--apply")
+    assert wheel.games() == ["New"] and list(wheel.own()) == ["New"]
 
 
 def test_apply_fix_on_the_folder_of_a_renamed_game_fixes_that_game(wheel):

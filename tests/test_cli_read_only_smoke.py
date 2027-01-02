@@ -628,6 +628,7 @@ def test_game_save_order_dry_run_does_not_write(tmp_path, config_home):
     ], catch_exceptions=False)
     assert result.exit_code == 0, result.output
     assert "DRY RUN" in result.output
+    assert "#3 → #1  Zelda" in result.output
     assert db_path.read_bytes() == original, "XML must not be written in dry-run"
 
 

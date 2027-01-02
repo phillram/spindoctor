@@ -137,8 +137,8 @@ Cleanup asks before it deletes backups, undo records, or choices you made by han
 Import/manage favorites, refresh selected smart wheels, register them on the main
 menu, install cabinet tools and schedule startup refreshes.
 **Cabinet tools for HyperSpin** lists each tool with what it does and where it
-is installed: **Wheel entries** go on the wheel picked there (Toolkit by
-default, named on the Install and Uninstall buttons) or in HyperHQ's Tools
+is installed: **Wheel entries** go on the wheel picked there (Toolkit, if you
+have one; the Install and Uninstall buttons name it) or in HyperHQ's Tools
 menu, and **Start with HyperSpin** holds Idle Tour and HyperSpin Watchdog,
 which HyperSpin's Startup Script starts. With **Apply changes** off the wheel
 and startup buttons only preview ([details](standalone-tools.md#wiring-into-hyperspin-tools-menu)).

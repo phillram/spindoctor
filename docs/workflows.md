@@ -41,10 +41,12 @@ favorites list: `Databases/<System>/favorites.txt`, what the Favorites button
 inside that wheel shows. The game must be on the wheel; the list keeps its
 bytes and line breaks, and a new one is CRLF. `--wheel favorites` puts it on
 the cross-system Favorites wheel only, `--wheel both` on both. `fav remove`
-takes it off both unless `--wheel own` or `--wheel favorites` says which, and
-says where HyperSpin still marks it. `fav sync` adds every wheel's own
-favorites to the cross-system ones. All three preview without `--apply`; in the
-GUI they follow Apply changes. Rebuild to publish the Favorites wheel to HyperSpin; every
+takes it off both unless `--wheel own` or `--wheel favorites` says which. Off
+its own wheel means every place HyperSpin marks it: `favorites.txt`, the
+`_Favorites.ini` list, and `favorite="1"` in the database (backed up first).
+`fav sync` adds every wheel's own favorites to the cross-system ones. All three
+preview without `--apply`; in the GUI they follow Apply changes. Rebuild to
+publish the Favorites wheel to HyperSpin; every
 rebuild also imports each wheel's own favorites, so a game on its wheel's list
 reaches the Favorites wheel then too. Recent/Most Played read RocketLauncher
 statistics, not an independent SpinDoctor play tracker.
@@ -326,6 +328,7 @@ programs given relative to the RocketLauncher folder or to the game's
 `doctor` (PC games) judges them the same way.
 In an INI that is there already, `--overwrite-pclauncher` (both commands) and
 `pc-fix-exe` change only `Application` and `WorkingFolder`, after a backup.
+`pc-fix-exe` is for games RocketLauncher starts with PCLauncher: it refuses any other.
 Removing a wheel entry does not uninstall/delete the game. `--remove-pclauncher`
 also deletes its launcher INI, after a backup.
 `pc-set` changes single PCLauncher keys (`Parameters`, `ExitMethod`,

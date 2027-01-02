@@ -41,7 +41,7 @@ GUI_GAPS = {
     "ledblinky admin-leds set", "ledblinky admin-leds show", "ledblinky colors add", "ledblinky colors edit",
     "ledblinky colors list",
     "ledblinky profiles", "mainmenu down", "mainmenu edit", "mainmenu hide",
-    "mainmenu reorder", "mainmenu set-order", "mainmenu show", "mainmenu up", "mame-inputs", "pc-fix-exe",
+    "mainmenu reorder", "mainmenu set-order", "mainmenu show", "mainmenu up", "mame-inputs",
     "pc-rename", "pc-set", "recent clear", "recent list", "self-doctor", "stats-report clear-wheel",
     "theme-apply", "theme-pack-create", "theme-scan", "toolkit hyperspin-4gb", "toolkit idle-tour-settings",
 }
@@ -64,9 +64,13 @@ ALLOWED_IMPORTS = {
     "config:FILE_SETTINGS", "config:REQUIRED_FOLDERS",
     # What the manifests window lists and asks about, and the wheels a list of systems leaves out.
     "_undo:read_record", "misplaced:list_misplaced_manifests", "_wheels:systems_with_games",
+    # What "Fix a game" lists (read only), what the rename question asks about (the command's own
+    # plan, before it runs), and the row order a sort shows before it is saved.
+    "pc_setup:PcSetup", "edit:plan_rename", "database:game_sort_key",
     # Constants and argument formatting for command lines the GUI builds.
     "gamecapture:split_keys", "lightgun:demulshooter_default_targets", "scraper:extract_steam_app_id",
     "scraper:_fmt_duration", "scraper:MetadataError", "introvideo:IntroVideoError", "toolkit_helpers:HELPERS",
+    "_wheels:DEFAULT_SYNTHETIC_NAMES", "startup_wait:MAX_MINUTES",
 }
 
 # Backend imports through which the GUI still does work beside the CLI.

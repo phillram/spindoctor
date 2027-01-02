@@ -331,20 +331,32 @@ def test_remove_favorites_only_warns_the_rebuild_brings_it_back(config_home, tmp
     assert store.find("Doom", "Doom II") is not None
 
 
-def test_remove_notes_other_hyperspin_marks(config_home, tmp_path):
-    from spindoctor.favorites import remove_favorite
+def test_remove_takes_every_hyperspin_mark_off(config_home, tmp_path):
+    """A game marked favorite="1" came back at the next refresh."""
+    from spindoctor.favorites import change_lines, remove_favorite, sync_native
     cfg, hs = _config(tmp_path)
     db_dir = hs / "Databases" / "Doom"
-    (db_dir / "Doom.xml").write_text(
-        '<menu><game name="Doom II" favorite="1"><description>D2</description></game></menu>',
-        encoding="utf-8",
-    )
-    (db_dir / "Doom_Favorites.ini").write_text("Doom II\n", encoding="utf-8")
-    _wheel_list(hs).write_bytes(b"Doom II\r\n")
+    before = (b'<menu>\r\n  <game name="Doom II" favorite="1" index="true"><description>D2</description></game>\r\n'
+              b'  <game name="My House" favorite="1"/>\r\n</menu>')
+    (db_dir / "Doom.xml").write_bytes(before)
+    (db_dir / "Doom_Favorites.ini").write_bytes(b"[Favorites]\r\nDoom II\r\n")
+    # Its copy on a wheel SpinDoctor built.
+    (hs / "Databases" / "Most Played").mkdir()
+    (hs / "Databases" / "Most Played" / "Most Played.xml").write_bytes(before)
+    store = _store()
+    sync_native(store, cfg)
+    preview = remove_favorite(store, cfg, "Doom", "Doom II", dry_run=True)
+    assert [p.name for p in preview.unmarked] == ["Doom_Favorites.ini", "Doom.xml"]
+    assert (db_dir / "Doom.xml").read_bytes() == before
+
     change = remove_favorite(_store(), cfg, "Doom", "Doom II")
-    assert change.wheel_changed
-    note = " ".join(change.notes)
-    assert "Doom_Favorites.ini" in note and 'Doom.xml (favorite="1")' in note
+    assert (db_dir / "Doom.xml").read_bytes() == before.replace(b' favorite="1"', b"", 1)
+    assert (db_dir / "Doom_Favorites.ini").read_bytes() == b"[Favorites]\r\n"
+    assert [p.read_bytes() for p in db_dir.glob("Doom.*.bak")] == [before]
+    assert [kind for kind, _text in change_lines(change, removing=True)] == ["-", "-", "="]
+    store = _store()
+    sync_native(store, cfg)
+    assert [e.rom_name for e in store.entries] == ["My House"]
 
 
 def test_remove_both_still_works_when_the_wheel_is_gone(config_home, tmp_path):

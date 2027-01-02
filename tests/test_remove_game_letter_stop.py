@@ -191,6 +191,23 @@ def test_a_held_entry_sees_its_new_marker(tmp_path):
     assert arkanoid.extra_attrs == {"index": "true", "image": "a"}
 
 
+def test_a_new_order_moves_each_stop_to_the_first_game_of_its_letter(tmp_path, backend):
+    """Sorting left it on the old game, so the jump landed in the middle of a letter."""
+    path = _write(tmp_path / "list.xml",
+                  ("Ninja", "Ninja", "n"), ("lbh", "The Ace Hunter", None), ("Asteroids", "Asteroids", "a"),
+                  ("Tetris", "Tetris", "t"), ("Alien", "Alien", None), ("Tapper", "Tapper", None),
+                  ("Zap", "Zap", "z"), ("Zork", "Zork", "z"), ("Yar", "Yar", "9"), ("Yak", "Yak", None))
+    db = HyperspinDatabase("Test", path)
+    games = db.games()
+    db.reorder_games(sorted(games, key=lambda n: database.game_sort_key(n, games[n].description)))
+    db.save(backup=False)
+
+    # "The Ace Hunter" is among the A's now, so it isn't where "t" begins. Two
+    # stops for one letter, and a stop with another picture, were made by hand.
+    assert _stops(path) == {"Ninja": "n", "Alien": "a", "Tapper": "t", "Zap": "z", "Zork": "z", "Yar": "9"}
+    assert HyperspinDatabase("Test", path).get("Asteroids").extra_attrs == {"index": "", "image": ""}
+
+
 def _nes_list(tmp_path):
     cfg = build_nes_library(tmp_path)
     path = Path(cfg.hyperspin_dir) / "Databases" / "nes" / "nes.xml"

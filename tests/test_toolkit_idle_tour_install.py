@@ -9,6 +9,7 @@ tmp_path.
 """
 from __future__ import annotations
 
+import dataclasses
 import re
 
 import pytest
@@ -360,6 +361,26 @@ def test_uninstall_removes_the_helper_its_settings_and_its_entry(cabinet):
     after = cabinet["ini"].read_bytes().decode("utf-8")
     assert [(e.number, e.target) for e in ss.entries(after)] == [
         (1, "HyperSearch.exe"), (2, "Wake ROM Drives.ahk"), (3, "CabVol.exe")]
+
+
+def test_uninstall_finds_the_custom_folder_install_used(cabinet, tmp_path):
+    """The .bat and settings files stayed behind in a folder of the user's own."""
+    first, last = tmp_path / "Tour", tmp_path / "Tools"
+    assert _run("install-tools", "--tool", "idle-tour", "--output-dir", str(first), "--apply").exit_code == 0
+    assert _run("install-tools", "--tool", "refresh-all", "--output-dir", str(last), "--apply").exit_code == 0
+    assert config_mod.load_config().tools_menu_dir == str(last)
+    (last / "Restart Cabinet.bat").write_text("shutdown /r", encoding="utf-8")      # somebody else's
+    assert "Refresh All.bat" in _run("uninstall-tools").output and (last / "Refresh All.bat").is_file()
+    assert _run("uninstall-tools", "--apply").exit_code == 0
+    assert list(first.iterdir()) == []
+    assert [p.name for p in last.iterdir()] == ["Restart Cabinet.bat"]
+    assert config_mod.load_config().tools_menu_dir == ""
+
+    # A folder from before SpinDoctor kept it is named by hand.
+    assert _run("install-tools", "--tool", "refresh-all", "--output-dir", str(last), "--apply").exit_code == 0
+    config_mod.save_config(dataclasses.replace(config_mod.load_config(), tools_menu_dir=""))
+    assert _run("uninstall-tools", "--output-dir", str(last), "--apply").exit_code == 0
+    assert not (last / "Refresh All.bat").exists()
 
 
 def test_uninstall_of_every_helper_includes_the_idle_tour(cabinet):

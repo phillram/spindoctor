@@ -15,6 +15,7 @@ from typing import Iterable, Optional
 from . import toolkit_helpers as th
 
 NOT_INSTALLED = "not installed"
+ANOTHER = "the .bat file of that name is another program's"
 
 #: What every helper install-tools has written runs, however it finds
 #: SpinDoctor: a name from PATH (1.x, and any source install), the tool's own
@@ -110,24 +111,26 @@ def _wheel_entries(config, wheel: str) -> "Optional[set[str]]":
     return set(db.games())
 
 
-def _startup_targets(config) -> "Optional[set[str]]":
-    """The ``.bat`` names the Startup Script starts (folded), or None when
-    HyperSpin has no Startup Script SpinDoctor can read."""
-    from . import startup_script as ss
-    from ._text import read_editable_text
+def _bat_trouble(bat: Path) -> Optional[str]:
+    """Why the helper *bat* doesn't work, in a few words; "" when it does, and
+    None when there is no such file."""
+    from .health import _helper_programs, _pc_app_exists
 
-    script = ss.find(getattr(config, "hyperspin_dir", "") or "")
-    if script.path is None:
-        return None
-    return {PureWindowsPath(e.target.strip().strip('"')).name.casefold()
-            for e in ss.entries(read_editable_text(script.path)) if e.target}
-
-
-def _is_file(folder: Optional[Path], name: str) -> bool:
     try:
-        return folder is not None and (folder / name).is_file()
+        if not bat.is_file():
+            return None
     except OSError:
-        return False
+        return None
+    if not is_own_file(bat):
+        return ANOTHER
+    for exe in _helper_programs(bat):
+        if "%" in exe:
+            continue        # an environment variable: can't be checked here
+        if not PureWindowsPath(exe).drive:
+            exe = str(bat.parent / exe)
+        if _pc_app_exists(exe) is False:
+            return "the SpinDoctor program it runs is gone: install it again"
+    return ""
 
 
 def statuses(config, wheel: str, menu_folder: Optional[Path] = None) -> "dict[str, str]":
@@ -137,6 +140,8 @@ def statuses(config, wheel: str, menu_folder: Optional[Path] = None) -> "dict[st
     *menu_folder* the Tools-menu folder, by default the one ``install-tools``
     writes to.  Never raises: a file that can't be read gives "couldn't check".
     """
+    from . import startup_script as ss
+
     wheel = (wheel or "").strip()
     rl = (getattr(config, "rocketlauncher_dir", "") or "").strip()
     menu = menu_folder if menu_folder is not None else tools_menu_folder(config)
@@ -148,36 +153,43 @@ def statuses(config, wheel: str, menu_folder: Optional[Path] = None) -> "dict[st
             entries = _wheel_entries(config, wheel)
         except Exception as exc:  # noqa: BLE001 - a broken database is a status, not a crash
             problem = f"couldn't read the {wheel} wheel: {exc}"
-    startup: "Optional[set[str]]" = None
-    startup_problem = ""
-    try:
-        startup = _startup_targets(config)
-    except Exception as exc:  # noqa: BLE001 - as above
-        startup_problem = f"couldn't read HyperSpin's Startup Script: {exc}"
-
     out: "dict[str, str]" = {}
     for h in th.HELPERS:
         bat = f"{h.name}.bat"
-        in_menu = _is_file(menu, bat)
+        in_menu = _bat_trouble(menu / bat) if menu is not None else None
         if h.startup:
-            if startup is not None and bat.casefold() in startup:
-                out[h.key] = "starts with HyperSpin"
-            elif startup_problem:
-                out[h.key] = startup_problem
-            elif in_menu:
-                out[h.key] = "files only: not started with HyperSpin"
+            try:
+                started = ss.helper_bat(config, bat)
+            except Exception as exc:  # noqa: BLE001 - as above
+                out[h.key] = f"couldn't read HyperSpin's Startup Script: {exc}"
+                continue
+            if started is not None:
+                trouble = _bat_trouble(started)
+                out[h.key] = _place("starts with HyperSpin", "its .bat file is missing" if trouble is None
+                                    else trouble)
+            elif in_menu is None or in_menu == ANOTHER:
+                out[h.key] = _not_installed(in_menu)
             else:
-                out[h.key] = NOT_INSTALLED
+                out[h.key] = "files only: not started with HyperSpin"
             continue
         places = []
+        on_wheel = _bat_trouble(folder / bat) if folder is not None else None
         if problem:
             places.append(problem)
         elif entries is not None and h.name in entries:
-            places.append(f"on the {wheel} wheel" if _is_file(folder, bat)
-                          else f"on the {wheel} wheel, but its .bat file is missing")
-        elif _is_file(folder, bat):
+            places.append(_place(f"on the {wheel} wheel",
+                                 "its .bat file is missing" if on_wheel is None else on_wheel))
+        elif on_wheel is not None and on_wheel != ANOTHER:
             places.append(f"files only: not on the {wheel} wheel")
-        if in_menu and folder != menu:
-            places.append("in the Tools menu folder")
-        out[h.key] = "; ".join(places) or NOT_INSTALLED
+        if in_menu is not None and in_menu != ANOTHER and folder != menu:
+            places.append(_place("in the Tools menu folder", in_menu))
+        out[h.key] = "; ".join(places) or _not_installed(on_wheel or in_menu)
     return out
+
+
+def _place(where: str, trouble: str) -> str:
+    return f"{where}, but {trouble}" if trouble else where
+
+
+def _not_installed(trouble: Optional[str]) -> str:
+    return f"{NOT_INSTALLED}: {trouble}" if trouble else NOT_INSTALLED

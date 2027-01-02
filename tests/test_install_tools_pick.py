@@ -367,6 +367,39 @@ def test_gui_names_the_wheel_and_shows_what_each_tool_does(monkeypatch):
         app.root.destroy()
 
 
+def test_gui_idle_tour_form_follows_an_install_and_keeps_a_failed_save(cabinet, monkeypatch, tmp_path):
+    """It said "Not installed yet" after installing, and lost what was typed when a save failed."""
+    from tests.test_gui import _build_gui_for_test
+
+    tools = tmp_path / "Tools"
+    _run("install-tools", "--tool", "refresh-all", "--output-dir", str(tools), "--apply")
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        assert app._tools_outdir_var.get() == str(tools)        # kept since the last start
+        assert app._idle_tour_file_label.cget("text").startswith("Not installed yet")
+        done = []
+        monkeypatch.setattr(app, "_run_cli", lambda _bin, args, on_complete=None: done.append((args, on_complete)))
+        games = app._idle_tour_vars["games_per_console"]
+        games.set("7")
+        app._tools_pick_vars["idle-tour"].set(True)
+        app._run_install_startup_tools()
+        cabinet["menu"].mkdir(parents=True)
+        (cabinet["menu"] / "Idle Tour settings.ini").write_text("[IdleTour]\nGamesPerConsole=3\n", encoding="utf-8")
+        done.pop()[1](0)
+        assert app._idle_tour_file_label.cget("text").startswith("File: ") and games.get() == "7"
+        app._save_idle_tour_settings()
+        done.pop()[1](1)
+        assert games.get() == "7"
+        app._save_idle_tour_settings()
+        done.pop()[1](0)
+        assert games.get() == "3"                               # what the file has
+
+        app._run_uninstall_startup_tools()
+        assert done.pop()[0] == ["uninstall-tools", "--tool", "idle-tour", "--output-dir", str(tools)]
+    finally:
+        app.root.destroy()
+
+
 def test_gui_startup_tools_have_their_own_buttons(monkeypatch):
     from tests.test_gui import _build_gui_for_test
 

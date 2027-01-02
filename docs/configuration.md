@@ -91,7 +91,7 @@ spindoctor config system clear "MAME (Vector)"
 ```
 
 Optional flags set only supplied values: `--screenscraper-id`, `--thegamesdb-id`,
-`--rom-extensions` (CSV), `--layout` (`flat`, `per-game-folder`, `multi-disc-m3u`),
+`--rom-extensions` (`zip,7z`; `*.zip; *.7z` works too), `--layout` (`flat`, `per-game-folder`, `multi-disc-m3u`),
 `--emulator`, `--rom-path`, `--launchbox-platform` and `--libretro-system` (both
 repeatable, searched in order). An empty value (`--emulator ""`) removes that
 override and leaves the others.
@@ -143,7 +143,8 @@ See [launch tests](workflows.md#launch-tests) before enabling cleanup removal.
 
 `ui_scale` defaults to `1.0` (range 0.6–2.0), `output_visible` to `true`.
 `gui_window_geometry`, `gui_window_dpi_scale`, `gui_window_maximized` and
-`gui_last_active_page` are managed automatically. Unused keys in older configs,
+`gui_last_active_page` are managed automatically, and so is `tools_menu_dir`,
+the folder `install-tools --output-dir` put Tools-menu helpers in. Unused keys in older configs,
 such as `gui_last_active_tab` and `gui_last_systems`, are ignored.
 
 `gui_meta_subset`, `gui_meta_auto_best`, and `gui_curate_regions` retain form
