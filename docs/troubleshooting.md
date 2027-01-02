@@ -426,7 +426,7 @@ not all identifying data.
 | Custom logo not replaced by installer | Intentional: existing art is preserved. Back it up and remove/replace it deliberately. |
 | A game's later disk or side was recorded as "FILE NOT FOUND", "SYNTAX ERROR", garbage or a blank screen | Launched alone, only a game's first disk, side or tape starts it. Current builds don't launch a later part whose first part has a video or still: `generate-media record` copies that to it. For a part recorded before, `generate-media record -s "<wheel>" -g "<its name>" --overwrite --apply --put-in` copies the first part's over it (the old file is kept for `undo`). When no part of a game has media yet, every part is recorded: record its first disk on its own (`-g`) first, and the next run copies that to the rest. [Guide](generate-media.md#games-on-several-disks). |
 
-HyperSpin favorites are per-system lists; `fav sync` imports them, and
+HyperSpin favorites are per-system lists; `fav sync --apply` imports them, and
 `fav rebuild --apply` publishes the cross-system wheel. Recent sorts by last
 played; Most Played by total time. Both depend on RL statistics and a refresh,
 not an always-running SpinDoctor service.

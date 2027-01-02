@@ -9,8 +9,8 @@ Windows binary users substitute `spindoctor-cli` for `spindoctor`.
 - Cabinet writers generally preview until `--apply`. Preview can still populate
   caches or write explicitly requested reports; it is not a filesystem sandbox.
 - Settings and list commands can save immediately, including `config`, `ignore`,
-  `match`, `fav sync` and `emulator-title set`. Check their help. `fav add`,
-  `fav remove` and `install-tools` preview until `--apply`, like other cabinet
+  `match` and `emulator-title set`. Check their help. `fav add`, `fav remove`,
+  `fav sync` and `install-tools` preview until `--apply`, like other cabinet
   writers.
 - Undo, restore, scheduling and live Toolkit actions have command-specific
   gates, not one universal Apply policy.
@@ -195,7 +195,7 @@ Options: `--help`.
 - `fav list`: List every entry in the favorites store. Options: `--help`.
 - `fav rebuild`: Regenerate the Favorites HyperSpin system + media + launchers. Options: `--media-mode`, `--apply`, `--verbose/-v`, `--help`.
 - `fav remove SYSTEM_NAME ROM_NAME`: Remove a favorite from the game's own wheel and the Favorites wheel. Options: `--wheel`, `--apply`, `--help`.
-- `fav sync`: Pull HyperSpin's per-system favorites into the cross-system store. Options: `--verbose/-v`, `--help`.
+- `fav sync`: Pull HyperSpin's per-system favorites into the cross-system store. Options: `--verbose/-v`, `--apply`, `--help`.
 
 ## `fetch-media`
 

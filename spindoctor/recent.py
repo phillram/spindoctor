@@ -766,6 +766,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         if not args.apply:
             print("[DRY RUN] No files will be deleted. "
                   "Re-run with --apply to commit.")
+        from .scrub import backed_up_before_clearing
+        if not backed_up_before_clearing(config, target_system, apply=args.apply):
+            return 1
         summary = clear_wheel_artifacts(
             config, target_system, dry_run=not args.apply,
         )

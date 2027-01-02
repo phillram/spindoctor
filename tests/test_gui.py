@@ -1040,7 +1040,6 @@ def test_console_refuses_every_preset_as_it_is(monkeypatch, command):
     ("scrub --stats --apply", "Recently Played and Most Played wheels, with everything in their media folders"),
     ("scrub --stats --system NES --apply", "play statistics of the wheels or games you named. It"),
     ("scrub --apply", "the Favorites wheel, with everything in its media folder"),
-    ("fav clear --apply", "favorites"),
     ("ignore clear --yes", "ignore list"),
     ("match clear --yes --system NES", "NES"),
 ])
@@ -1060,6 +1059,7 @@ def test_console_asks_before_it_deletes_for_good(monkeypatch, command, says):
     "cleanup run --include safe", "scrub --stats --apply --backup-dir D:\\Backups", "curate --help",
     "fetch-media --all --apply", "fetch-media --all --overwrite", "fetch-media --all --overwrite --apply --output-dir D:\\New",
     "game remove Boat --system PC --remove-pclauncher --apply",     # backs up the INI first
+    "fav clear --apply", "recent clear --apply", "stats-report clear-wheel --apply",    # and the wheel
     # Not what is left of a placeholder: those are in capitals.
     'batch-edit --system NES --set description="I <3 Cats"', 'batch-edit --system NES --append description=" -> beta"',
     'batch-edit --system NES --set description="A <b>bold</b> move"',
@@ -1069,6 +1069,19 @@ def test_console_runs_what_can_be_undone_without_a_question(monkeypatch, command
     app._run_custom()
     app.messagebox.askyesno.assert_not_called()
     app._run_cli.assert_called_once()
+
+
+@pytest.mark.parametrize("command,says", [
+    ("fav clear --apply", "favorites"),
+    ("recent clear --apply", "the Recently Played wheel"),
+    ("stats-report clear-wheel --apply --target-system Top", "the Top wheel"),
+])
+def test_console_asks_before_it_clears_a_wheel_without_a_backup(monkeypatch, command, says):
+    monkeypatch.setattr(gui, "load_config", lambda: SimpleNamespace(backup_before_modify=False))
+    app = _console(monkeypatch, command)
+    app._run_custom()
+    app._run_cli.assert_not_called()
+    assert says in app.messagebox.askyesno.call_args.args[1]
 
 
 def test_run_custom_dequotes_emulator_title_command(monkeypatch):
@@ -2140,6 +2153,27 @@ def _build_gui_for_test(monkeypatch):
     return app, tk
 
 
+def test_no_second_window_stays_when_drag_and_drop_cannot_load(monkeypatch):
+    """tkinterdnd2 opens its window first, and the app's fields then went to that empty one."""
+    import types
+
+    def dnd_window():
+        import tkinter
+        opened.append(tkinter.Tk())
+        raise RuntimeError("Unable to load tkdnd library.")
+    opened = []
+    fake = types.ModuleType("tkinterdnd2")
+    fake.TkinterDnD = SimpleNamespace(Tk=dnd_window)
+    monkeypatch.setitem(sys.modules, "tkinterdnd2", fake)
+    app, tk = _build_gui_for_test(monkeypatch)
+    try:
+        assert tk._default_root is app.root and not app._dnd_available
+        with pytest.raises(tk.TclError):
+            opened[0].winfo_exists()
+    finally:
+        app.root.destroy()
+
+
 def test_custom_wheels_has_no_manual_setup_panel(monkeypatch):
     app, _tk = _build_gui_for_test(monkeypatch)
     try:
@@ -2892,10 +2926,36 @@ def test_enable_auto_run_keeps_the_wait_set_before(monkeypatch, tmp_path):
             assert app._tools_delay_var.get() == "7"
         else:
             app._tools_delay_var = _Value("")   # its page part is Windows only
+        app._global_apply_var.set(True)
         app._schedule_autorefresh()
         assert "set SPINDOCTOR_WAIT=7" in app._refresh_bat_path().read_text(encoding="utf-8")
     finally:
         app.root.destroy()
+
+
+def test_auto_refresh_buttons_change_nothing_with_apply_changes_off(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(autostart_mod, "task_exists", lambda *_a: True)
+    create, delete = Mock(), Mock(return_value="gone")
+    monkeypatch.setattr(autostart_mod, "create_logon_task", create)
+    monkeypatch.setattr(autostart_mod, "delete_logon_task", delete)
+    app = object.__new__(gui._SpinDoctorGUI)
+    app._global_apply_var, app._tools_delay_var = _Value(False), _Value("3")
+    app._run_history, app._status_var = [], _Value()
+    app._append_output = app._flash_status = app._refresh_logs_tab = app._refresh_autorefresh_status = Mock()
+
+    app._schedule_autorefresh()
+    app._remove_autorefresh()
+    create.assert_not_called()
+    delete.assert_not_called()
+    assert list(tmp_path.iterdir()) == []
+    assert [(r.dry_run, r.command_slug) for r in app._run_history] == [
+        (True, "autorefresh_schedule"), (True, "autorefresh_remove")]
+    assert "3 minute(s)" in "".join(app._run_history[0].output)
+
+    app._global_apply_var.set(True)
+    app._remove_autorefresh()
+    delete.assert_called_once()
 
 
 # ─── auto-run status must not read "enabled" after a failed enable ───────────
@@ -4325,7 +4385,6 @@ def test_write_always_commands_are_classified_not_dry_run():
     a command that writes immediately — the banner would be a lie
     (the original uninstall-tools bug class)."""
     for args in (
-        ("fav", "sync"),
         ("ignore", "add", "MAME", "pacman"),
         ("ignore", "remove", "MAME", "pacman"),
         ("ignore", "clear", "--yes"),
@@ -4343,6 +4402,7 @@ def test_fav_add_and_remove_preview_like_other_cabinet_writers():
     """They take --apply now, so the GUI must show its DRY RUN banner for them."""
     assert not gui._is_read_only_invocation(("fav", "add", "MAME", "pacman"))
     assert not gui._is_read_only_invocation(("fav", "remove", "MAME", "pacman"))
+    assert not gui._is_read_only_invocation(("fav", "sync"))
 
 
 def test_three_token_read_only_commands_match():

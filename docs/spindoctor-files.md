@@ -31,6 +31,7 @@ Do not bulk-delete `.spindoctor` to clear a cache.
 
 | Directory | Owner |
 |---|---|
+| `backups/` | Wheels that `fav clear`, `recent clear` and `stats-report clear-wheel` removed, while `backup_dir` isn't set: one `scrub-<timestamp>` folder per run, for `scrub-restore` |
 | `curation/` | Archived region/revision variants |
 | `edits/` | Batch metadata edits |
 | `renames/` | Rename/clone |

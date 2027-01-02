@@ -22,8 +22,8 @@ Windows binary users substitute `spindoctor-cli` for `spindoctor`.
 - Cabinet writers generally preview until `--apply`. Preview can still populate
   caches or write explicitly requested reports; it is not a filesystem sandbox.
 - Settings and list commands can save immediately, including `config`, `ignore`,
-  `match`, `fav sync` and `emulator-title set`. Check their help. `fav add`,
-  `fav remove` and `install-tools` preview until `--apply`, like other cabinet
+  `match` and `emulator-title set`. Check their help. `fav add`, `fav remove`,
+  `fav sync` and `install-tools` preview until `--apply`, like other cabinet
   writers.
 - Undo, restore, scheduling and live Toolkit actions have command-specific
   gates, not one universal Apply policy.

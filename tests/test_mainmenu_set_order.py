@@ -258,3 +258,44 @@ def test_gui_save_order_only_previews_while_apply_is_off(monkeypatch, tmp_path):
     assert list(menu.parent.iterdir()) == [menu]
     assert app._mm_dirty and [row["system"] for row in app._mm_data] == ["SNES", "NES", "MAME"]
     assert any("DRY RUN" in line for line in app.said)
+
+
+@pytest.mark.parametrize("move", [False, True])
+def test_gui_save_order_leaves_what_changed_elsewhere_since_the_table_was_loaded(monkeypatch, tmp_path, move):
+    """A wheel hidden with the CLI or HyperHQ meanwhile came back with the next save."""
+    app, menu = _gui(monkeypatch, tmp_path)
+    app._mm_data[2]["enabled"] = "No"            # SNES hidden here
+    if move:
+        app._mm_data.insert(0, app._mm_data.pop())
+    app._mm_dirty = True
+    menu.write_text('<menu><game name="NES"/><game name="MAME" enabled="False"/><game name="SNES"/></menu>',
+                    encoding="utf-8")            # MAME hidden and moved there
+
+    app._mm_save_order()
+
+    hidden = {g.get("name"): g.get("enabled") for g in ET.parse(menu).getroot()}
+    assert hidden == {"NES": None, "MAME": "False", "SNES": "False"}
+    assert list(hidden) == (["SNES", "MAME", "NES"] if move else ["NES", "MAME", "SNES"])
+    assert app._mm_data == app._mm_loaded == [
+        {"system": name, "enabled": "Yes" if name == "NES" else "No"} for name in hidden]
+    said = "".join(app.said)
+    assert "kept that way: MAME" in said
+    assert ("order was also changed somewhere else" in said) == move
+
+
+def test_gui_keeps_a_wheel_hidden_elsewhere_hidden_after_a_change_during_the_save(monkeypatch, tmp_path):
+    app, menu = _gui(monkeypatch, tmp_path)
+    app._mm_data[0]["enabled"] = "No"
+    app._mm_dirty = True
+    menu.write_text(menu.read_text(encoding="utf-8").replace('"NES"', '"NES" enabled="False"'), encoding="utf-8")
+
+    def background(work, done, _failed):
+        result = work()
+        app._mm_data[2]["enabled"] = "No"        # SNES, while the save runs
+        done(result)
+    app._run_background = background
+    app._mm_save_order()
+    assert app._mm_dirty
+    app._run_background = lambda work, done, _failed: done(work())
+    app._mm_save_order()
+    assert [g.get("enabled") for g in ET.parse(menu).getroot()] == ["False"] * 3

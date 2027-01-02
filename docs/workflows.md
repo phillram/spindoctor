@@ -42,9 +42,9 @@ inside that wheel shows. The game must be on the wheel; the list keeps its
 bytes and line breaks, and a new one is CRLF. `--wheel favorites` puts it on
 the cross-system Favorites wheel only, `--wheel both` on both. `fav remove`
 takes it off both unless `--wheel own` or `--wheel favorites` says which, and
-says where HyperSpin still marks it. Both preview without `--apply`; in the
-GUI they follow Apply changes. `fav sync` saves the favorites store
-immediately. Rebuild to publish the Favorites wheel to HyperSpin; every
+says where HyperSpin still marks it. `fav sync` adds every wheel's own
+favorites to the cross-system ones. All three preview without `--apply`; in the
+GUI they follow Apply changes. Rebuild to publish the Favorites wheel to HyperSpin; every
 rebuild also imports each wheel's own favorites, so a game on its wheel's list
 reaches the Favorites wheel then too. Recent/Most Played read RocketLauncher
 statistics, not an independent SpinDoctor play tracker.
@@ -526,6 +526,7 @@ command-specific, not universal guarantees.
 | Misplaced / restructure | Owning command's undo; manifests live in the ROM tree. `find-misplaced --undo --manifest <manifest>` takes an older one |
 | Theme swap | `theme-apply --undo latest` (the newest run with something to undo) or a manifest path |
 | Scrub | `scrub-restore` using its backup, made by `--backup-dir` (a preview makes none) |
+| `fav clear`, `recent clear`, `stats-report clear-wheel` | `scrub-restore` with the folder they name: a `scrub-<timestamp>` one in `backup_dir`, or in `~/.spindoctor/backups` when that isn't set. None is made with `backup_before_modify` off |
 | Backup snapshot | `backup restore`, inspect first |
 | Permanent delete / discarded recovery data | Independent backup only |
 
