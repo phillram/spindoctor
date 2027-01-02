@@ -26,7 +26,6 @@ import difflib
 import os
 import queue
 import re
-import shlex
 import shutil
 import functools
 import json
@@ -824,9 +823,9 @@ _HAND_MADE_CATEGORIES = ("match-cache", "media-pick-cache", "pc-titles-cache")
 # Commands intentionally kept even though they technically have --apply:
 #   doctor          — Without --apply it is a health diagnostic, not a
 #                     preview of writes: showing "DRY RUN" for a health check
-#                     actively misleads the user.  Run health check adds
-#                     --apply when Apply changes is on, so doctor makes its
-#                     safe fixes (missing Rom_Extension types, wheel wiring, …).
+#                     actively misleads the user.  With Apply changes on, Run
+#                     health check asks whether to add --apply, so doctor makes
+#                     its safe fixes (missing Rom_Extension types, wheel wiring, …).
 #   lightgun detect — Same reasoning: detect scans for hardware, it isn't
 #                     a preview of config writes.
 #   mainmenu show   — No-arg form (the only form the GUI generates) is
@@ -873,8 +872,31 @@ _READ_ONLY_COMMANDS: frozenset[str] = frozenset({
     "config game-override set", "config game-override clear",
 })
 
+# How a scan that the GUI never applies ends, instead of "turn on Apply
+# changes and run it again".
+_SCAN_ONLY_FOOTERS: dict[str, str] = {
+    "spindoctor find-misplaced": (
+        "\n=== SCAN COMPLETE ===\n"
+        "Nothing was moved: the Diagnostics page only reports, also with Apply changes on. To move the "
+        "games, run find-misplaced --all --apply in Console. find-misplaced --undo puts them back.\n"
+    ),
+    "spindoctor find-orphan-media": (
+        "\n=== SCAN COMPLETE ===\n"
+        "Nothing was deleted: the Diagnostics page only reports, also with Apply changes on. Deleting "
+        "can't be undone and asks first, so it needs a terminal: "
+        "spindoctor find-orphan-media --all --apply\n"
+    ),
+}
+
 # Commands that end with 2 when they ran fine and found something wrong.
 _CHECK_COMMANDS: frozenset[str] = frozenset({"doctor", "self-doctor", "test"})
+
+
+def _launches_games(args: Sequence[str]) -> bool:
+    """Whether the command opens games.  Stop then asks it to close its game
+    and put the play statistics back, instead of ending it at once."""
+    return "--apply" in args and (list(args[:1]) == ["test"] or list(args[:2]) == ["generate-media", "record"])
+
 
 # Two-token subcommand pairs that ARE dry-run-capable (they support --apply)
 # even though their parent verb is in _READ_ONLY_COMMANDS.  Checked before
@@ -902,27 +924,115 @@ def _is_read_only_invocation(args: tuple) -> bool:
     return False
 
 
-def _dequote_windows_shlex_tokens(tokens: list[str]) -> list[str]:
-    """Strip one layer of matching surrounding quotes from each token.
+# What closes each quote mark.  A web page or Word pastes the curly ones.
+_DOUBLE_QUOTES = {'"': '"', "\u201c": "\u201c\u201d", "\u201d": "\u201c\u201d", "\u201e": "\u201c\u201d"}
+_SINGLE_QUOTES = {"'": "'", "\u2018": "\u2018\u2019", "\u2019": "\u2018\u2019", "\u201a": "\u2018\u2019"}
 
-    ``shlex.split(..., posix=False)`` is used on Windows (see
-    ``_run_custom``) so that backslashes in Windows paths survive intact —
-    but unlike POSIX mode, it does NOT strip the quote characters
-    themselves from a quoted token, it just keeps `"foo bar"` together as
-    one token *including the quotes*. Passed straight through to a
-    subprocess argv, those literal quote characters become part of the
-    value: ``emulator-title set "Daphne" "SDL_app"`` was stored as the key
-    ``'"Daphne"'`` (quotes and all), which never matched the emulator name
-    ``Daphne`` at lookup time — a silent no-op that took several rounds of
-    log analysis to track down.
-    """
-    result = []
-    for tok in tokens:
-        if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in "\"'":
-            result.append(tok[1:-1])
-        else:
-            result.append(tok)
-    return result
+
+def _split_command(raw: str) -> list[str]:
+    """The arguments of a command typed in Console.
+
+    Not ``shlex``: in its Windows mode quotes stay in a value (``--set
+    genre="Fighting"`` wrote them into the database), and in the other one
+    backslashes vanish.  Here quotes only group words, wherever they are, and
+    a backslash is always itself, so ``"D:\\My Games\\"`` is whole.  A single
+    quote counts only around a whole value, so ``Ghosts'n`` stays as it is.
+    Raises ValueError for a double quote that isn't closed."""
+    def ends_value(at: int) -> bool:
+        return not raw[at:at + 1].strip()
+
+    args: list[str] = []
+    arg: Optional[str] = None
+    i = 0
+    while i < len(raw):
+        ch, close = raw[i], -1
+        if ch.isspace():
+            if arg is not None:
+                args.append(arg)
+            arg = None
+            i += 1
+            continue
+        if ch in _DOUBLE_QUOTES:
+            close = next((n for n in range(i + 1, len(raw)) if raw[n] in _DOUBLE_QUOTES[ch]), -1)
+            if close < 0:
+                after = raw[i + 1:i + 21].strip()
+                raise ValueError(f"The quote before {after!r} isn't closed" if after
+                                 else "The quote at the end isn't closed")
+        elif ch in _SINGLE_QUOTES and (arg is None or arg.endswith("=")):
+            close = next((n for n in range(i + 1, len(raw))
+                          if raw[n] in _SINGLE_QUOTES[ch] and ends_value(n + 1)), -1)
+        arg = (arg or "") + (ch if close < 0 else raw[i + 1:close])
+        i = (i if close < 0 else close) + 1
+    if arg is not None:
+        args.append(arg)
+    return args
+
+
+def _option_values(args: Sequence[str], *names: str) -> list[str]:
+    """The values *args* gives the option *names* (``--system X``,
+    ``--system=X``, ``-s X`` or ``-sX``)."""
+    values = []
+    for i, arg in enumerate(args):
+        name, equals, value = arg.partition("=")
+        if name in names:
+            values.append(value if equals else "".join(args[i + 1:i + 2]))
+        elif arg[:1] == "-" and arg[1:2] != "-" and arg[:2] in names:
+            values.append(arg[2:])
+    return values
+
+
+def _deletes_for_good(args: Sequence[str]) -> str:
+    """What this command deletes without a question and with no undo, or "".
+
+    The CLI asks before some of these unless it gets ``--yes``, and a command
+    the GUI runs can't be answered, so the GUI has to ask."""
+    if "--help" in args:
+        return ""
+    command = " ".join(args[:2])
+    apply, yes = "--apply" in args, "--yes" in args
+    systems = ", ".join(_option_values(args, "--system", "-s"))
+    if args[:1] == ["curate"] and apply and yes and _option_values(args, "--action")[-1:] == ["delete"]:
+        return f"the ROMs of {systems or 'every system'} that curate doesn't keep"
+    if command == "cleanup run" and apply and (yes or any(a[:2] == "-y" for a in args)):
+        kinds = ", ".join(_option_values(args, "--include", "-i"))
+        unsafe = ", with the backups and undo records" if "--include-unsafe" in args else ""
+        return (f"the files in these cleanup categories: {kinds}{unsafe}" if kinds
+                else f"the files in the cleanup categories you named{unsafe}")
+    if command == "ignore clear" and yes:
+        return f"the ignore list of {systems}" if systems else "every ignore list"
+    if command == "match clear" and yes:
+        return f"the saved match choices of {systems or 'every system'}"
+    if command == "self-doctor --fix":
+        return "old rescue copies of SpinDoctor's settings and downloads that never finished"
+    if not apply:
+        return ""
+    if command == "fav clear":
+        return "your favorites list and the Favorites wheel, with everything in its media folder"
+    if command in ("recent clear", "stats-report clear-wheel"):
+        wheel = "".join(_option_values(args, "--target-system")[-1:]) or (
+            "Recently Played" if args[0] == "recent" else "Most Played")
+        return f"the {wheel} wheel, with everything in its media folder"
+    if (args[:1] and args[0] in ("fetch-media", "fetch-steam-media", "media-add") and "--overwrite" in args
+            and not _option_values(args, "--output-dir")):
+        game = "".join(_option_values(args, "--game", "-g")[-1:])
+        return (f"the media files {game + ' on ' if game else ''}{systems or 'every system'} has now, wherever a "
+                "new one comes in")
+    if command == "generate-media remove":
+        return f"the placeholders SpinDoctor put in for {systems or 'every wheel'}"
+    if args[:1] == ["uninstall-tools"]:
+        return "the SpinDoctor tools' .bat files, settings, and wheel entries"
+    if args[:1] == ["scrub"] and not _option_values(args, "--backup-dir"):
+        ending = ". It makes no backup without --backup-dir"
+        if systems or _option_values(args, "--game", "-g", "--keep-game"):
+            return f"play statistics of the wheels or games you named{ending}"     # the wheels stay
+        lists = {"--favorites": "your favorites list and the Favorites wheel, with everything in its media folder",
+                 "--stats": "play statistics and the Recently Played and Most Played wheels, with everything in "
+                            "their media folders",
+                 "--hs-favorites": "HyperSpin's own favorites lists"}
+        # Without one of these, scrub clears the first two.
+        picked = [k for k in lists if k in args] or ["--favorites", "--stats"]
+        return "; ".join(lists[k] for k in picked) + ending
+    return ""
 
 
 # Curated dropdown for the Custom Command tab. Each entry is the argv
@@ -6161,6 +6271,21 @@ class _SpinDoctorGUI:
         self._run_cli("spindoctor", ["rl-settings", "--restore"]
                       + (["--apply"] if self._global_apply_var.get() else []))
 
+    def _run_health_check(self) -> None:
+        """`doctor`. With Apply changes on it can repair, too, but asks first:
+        the page is for checking."""
+        args = ["doctor"]
+        if self._global_apply_var.get() and self.messagebox.askyesno(
+            "Repair what it can?",
+            "Apply changes is on, so the health check can also repair what it finds. It creates missing "
+            "media folders, writes missing HyperSpin and RocketLauncher settings files and default themes, "
+            "adds missing file types to the emulators' settings, and clears saved match choices of games "
+            "that are gone. It never deletes games, databases, or media.\n\n"
+            "Repair, too? Choose No to only check.",
+        ):
+            args.append("--apply")
+        self._run_cli("spindoctor", args)
+
     def _run_play_times(self) -> None:
         """`play-times`: previews with Apply changes off; on, it writes."""
         self._run_cli("spindoctor", ["play-times"]
@@ -6281,9 +6406,7 @@ class _SpinDoctorGUI:
             command=self._run_preflight,
         ).pack(side="left")
         self.ttk.Button(health_row, text="Run health check",
-                        command=lambda: self._run_cli(
-                            "spindoctor",
-                            ["doctor"] + (["--apply"] if self._global_apply_var.get() else []))
+                        command=self._run_health_check,
                         ).pack(side="left", padx=6)
         self.ttk.Button(health_row, text="Check installed tools",
                         command=lambda: self._run_cli("spindoctor", ["tools-audit"])
@@ -6853,8 +6976,8 @@ class _SpinDoctorGUI:
 
     def _run_audit_all(self) -> None:
         args = ["audit", "--all"]
-        self._audit_args_extend(args)
-        self._run_cli("spindoctor", args)
+        if self._audit_args_extend(args):
+            self._run_cli("spindoctor", args)
 
     def _run_audit(self) -> None:
         system = self._system_var.get().strip()
@@ -6865,18 +6988,29 @@ class _SpinDoctorGUI:
             )
             return
         args = ["audit", "--system", system]
-        self._audit_args_extend(args)
-        self._run_cli("spindoctor", args)
+        if self._audit_args_extend(args):
+            self._run_cli("spindoctor", args)
 
-    def _audit_args_extend(self, args: list[str]) -> None:
+    def _audit_args_extend(self, args: list[str]) -> bool:
         """Append the shared audit-options row's flags to *args*.
 
         Used by both `Audit selected system` and `Audit all systems`
         so the CSV / no-media / detailed toggles work for either.
+        False, after saying why, when there is no folder for the CSV.
         """
         report = getattr(self, "_audit_report_var", None)
         if report is not None:
             path = report.get().strip()
+            if path and not os.path.isabs(path):
+                # The command would save it in the folder the GUI runs from.
+                folder = load_config().output_dir
+                if not folder:
+                    self._flash_validation(
+                        "Type the whole path of the report CSV, with its folder, or set the "
+                        "Default output directory on the Setup page."
+                    )
+                    return False
+                path = str(Path(folder) / path)
             if path:
                 args += ["--report", path]
         no_media = getattr(self, "_audit_no_media_var", None)
@@ -6885,6 +7019,7 @@ class _SpinDoctorGUI:
         detailed = getattr(self, "_audit_detailed_var", None)
         if detailed is not None and detailed.get():
             args.append("--detailed")
+        return True
 
     # ── Backup & Restore tab ──────────────────────────────────────────────────
 
@@ -14208,6 +14343,8 @@ class _SpinDoctorGUI:
         self.ttk.Entry(
             cfg_frame, textvariable=self._lg_extra_args_var, width=30,
         ).grid(row=3, column=1, sticky="w", padx=6, pady=2)
+        self._lg_args_system = ""
+        self._lg_system_var.trace_add("write", self._clear_lg_args)
 
         self.ttk.Button(
             cfg_frame, text="Configure system",
@@ -14215,6 +14352,16 @@ class _SpinDoctorGUI:
         ).grid(row=4, column=0, columnspan=2, sticky="w", padx=6, pady=(4, 6))
 
         return frame
+
+    def _clear_lg_args(self, *_args) -> None:
+        """Another system: one system's target is never written to the next."""
+        system = self._lg_system_var.get()
+        if system.endswith(_NOT_IN_WHEEL_SUFFIX):
+            system = system[:-len(_NOT_IN_WHEEL_SUFFIX)]
+        if system != self._lg_args_system:
+            self._lg_args_system = system
+            self._lg_target_var.set("")
+            self._lg_extra_args_var.set("")
 
     def _run_lg_detect(self) -> None:
         args = ["lightgun", "detect"]
@@ -14238,11 +14385,36 @@ class _SpinDoctorGUI:
         extra = self._lg_extra_args_var.get().strip()
         if extra:
             args += ["--extra-args", extra]
-        if self._global_apply_var.get():
-            args.append("--apply")
-        if self._global_verbose_var.get():
-            args.append("--verbose")
-        self._run_cli("spindoctor", args)
+        verbose = ["--verbose"] if self._global_verbose_var.get() else []
+        if not self._global_apply_var.get():
+            self._run_cli("spindoctor", args + verbose)
+            return
+        if getattr(self, "_lg_looking", False) or self._refused_as_busy():
+            return
+
+        def ask(said: str) -> None:
+            self._lg_looking = False
+            self._set_status("Ready.")
+            hooks = re.findall(r"Existing (Pre|Post)_Launch_App will be replaced \(was: (.+?)\)\."
+                               r"(?= RocketLauncher will no longer run |\s*$)", said, re.MULTILINE)
+            now = "\n".join(f"{'Before' if when == 'Pre' else 'After'} a game: {was}" for when, was in hooks)
+            kept = " The settings file is backed up first." if "backed up first" in said else ""
+            if not hooks or self.messagebox.askyesno(
+                "Replace what RocketLauncher starts",
+                f"RocketLauncher starts this for {system} now:\n\n{now}\n\n"
+                f"DemulShooter's command goes there instead, so this no longer runs.{kept}\n\nReplace it?",
+            ):
+                self._run_cli("spindoctor", args + ["--apply"] + verbose)
+
+        def failed(exc: Exception) -> None:
+            self._lg_looking = False
+            self._set_status("Ready.")
+            self._report_action_error("lightgun configure", "Nothing was changed",
+                                      f"Couldn't look up what {system} starts now: {exc}")
+
+        self._lg_looking = True
+        self._set_status(f"Looking up what {system} starts now")
+        self._run_background(lambda: self._cli_preview(args), ask, failed)
 
     # ── Test games page (spindoctor test) ─────────────────────────────────────
 
@@ -14438,17 +14610,13 @@ class _SpinDoctorGUI:
 
     def _test_launch(self, args: list[str]) -> None:
         args = list(args)
-        apply = bool(self._global_apply_var.get())
-        if apply:
+        if self._global_apply_var.get():
             args.append("--apply")
         if self._global_verbose_var is not None and self._global_verbose_var.get():
             args.append("--verbose")
-        self._test_run_active = apply
-        if not self._run_cli("spindoctor", args, on_complete=self._test_done):
-            self._test_run_active = False
+        self._run_cli("spindoctor", args, on_complete=self._test_done)
 
     def _test_done(self, _rc: int) -> None:
-        self._test_run_active = False
         self._refresh_test_results()
 
     def _test_recover(self) -> None:
@@ -14775,7 +14943,10 @@ class _SpinDoctorGUI:
                  "(real media over a drawn title or placeholder, a video over a still, then the newest), "
                  "so the order batches were made in doesn't matter. Undo last takes them all out again. "
                  "Undo these games takes out only the system's games named in Game names above, from "
-                 "whichever put-in brought them; the rest stays in.",
+                 "whichever put-in brought them; the rest stays in. "
+                 "Replace media is for Put in, which then says how many files it replaces and asks. Pictures, "
+                 "recordings, and launch screens are still made only for games that lack them; only a Main Menu "
+                 "logo or video for the system you picked is made again.",
         ).pack(fill="x", padx=6, pady=(0, 4))
 
         self._gm_stage_names: list[str] = []
@@ -14813,7 +14984,7 @@ class _SpinDoctorGUI:
                 args += ["--game", name.strip()]
         return args
 
-    def _gm_run(self, args: list[str], *, apply: bool = True, recording: bool = False) -> None:
+    def _gm_run(self, args: list[str], *, apply: bool = True) -> None:
         """Run ``spindoctor generate-media``, with ``--apply`` when it is on."""
         args = ["generate-media"] + args
         live = apply and bool(self._global_apply_var.get())
@@ -14821,20 +14992,31 @@ class _SpinDoctorGUI:
         if (live and args[1] in ("wheel-pictures", "record", "placeholders", "menu-video", "launch-screens")
                 and putin is not None and putin.get()):
             args.append("--put-in")
-        overwrite = getattr(self, "_gm_overwrite_var", None)
-        if (args[1] in ("wheel-pictures", "record", "menu-video", "launch-screens", "put-in")
-                and overwrite is not None and overwrite.get()):
-            args.append("--overwrite")      # a dry run shows what it would replace, too
         if live:
             args.append("--apply")
-        if recording:
-            # Stop then asks the run to close its game first, as for a test run.
-            self._test_run_active = live
-        if not self._run_cli("spindoctor", args, on_complete=self._gm_done) and recording:
-            self._test_run_active = False
+        self._run_cli("spindoctor", args, on_complete=self._gm_done)
+
+    def _gm_replaces(self) -> bool:
+        """Whether "Replace media the games already have" is checked."""
+        var = getattr(self, "_gm_overwrite_var", None)
+        return var is not None and bool(var.get())
+
+    def _gm_remake(self, what: str) -> Optional[list[str]]:
+        """``--overwrite`` when the picked wheel's Main Menu *what* is made
+        although there may be one (Replace media is checked), ``[]`` when not,
+        or None when the user doesn't want it replaced."""
+        if not self._gm_replaces():
+            return []
+        putin = getattr(self, "_gm_putin_var", None)
+        if self._global_apply_var.get() and putin is not None and putin.get() and not self.messagebox.askyesno(
+            "Replace media",
+            f"The new Main Menu {what} goes in when it is made. If the wheel has one now, that 1 file is "
+            "replaced. It is kept, and Undo last puts it back.\n\nMake it?",
+        ):
+            return None
+        return ["--overwrite"]
 
     def _gm_done(self, _rc: int) -> None:
-        self._test_run_active = False
         self._gm_refresh_stages()
 
     def _gm_list(self) -> None:
@@ -15067,7 +15249,8 @@ class _SpinDoctorGUI:
         self._gm_preview_label.configure(image=self._gm_preview_image, text="")
 
     def _gm_wheel_pictures(self) -> None:
-        if self._gm_target_var.get() == "logo":
+        logo = self._gm_target_var.get() == "logo"
+        if logo:
             system = self._gm_system_var.get().strip()
             if not system:
                 self._flash_validation("Pick the wheel in the sidebar: its Main Menu logo is drawn.")
@@ -15084,14 +15267,17 @@ class _SpinDoctorGUI:
             return
         args = ["wheel-pictures"] + args + look
         # Designing the logo means drawing it, also over a logo drawn before
-        # (a real logo stays unless "Replace media" is checked).
-        if self._gm_target_var.get() == "logo" or self._gm_redraw_var.get():
+        # (a real logo stays unless "Replace media" is checked), and never
+        # copying a picture with a similar name.
+        if logo or self._gm_redraw_var.get():
             args.append("--redraw")
-        if not self._gm_copy_var.get():
+        if logo or not self._gm_copy_var.get():
             args.append("--no-copy")
         if self._gm_hidden_var.get():
             args.append("--show-hidden")
-        self._gm_run(args)
+        again = self._gm_remake("logo") if logo else []
+        if again is not None:
+            self._gm_run(args + again)
 
     def _gm_record_args(self) -> Optional[list[str]]:
         args = self._gm_selection(all_systems=False)
@@ -15154,29 +15340,67 @@ class _SpinDoctorGUI:
             if not self._gm_confirm_recording():
                 return
             args.append("--yes")
-        self._gm_run(args, recording=True)
+        self._gm_run(args)
+
+    @staticmethod
+    def _cli_preview(args: list[str]) -> str:
+        """What the preview ``spindoctor ARGS`` prints, each message on one line."""
+        return subprocess.run(
+            resolve_cli_command("spindoctor") + args,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=120, creationflags=_CREATE_NO_WINDOW,
+            env={**os.environ, "PYTHONIOENCODING": "utf-8", "COLUMNS": "1000"},
+        ).stdout
 
     def _gm_resume(self) -> None:
+        """Carry on the last recording, after the preview has said which one it
+        is and the user has agreed to that one."""
         args = ["record", "--resume"]
-        if self._global_apply_var.get():
-            if not self._gm_confirm_recording():
-                return
-            args.append("--yes")
-        self._gm_run(args, recording=True)
+        if not self._global_apply_var.get():
+            self._gm_run(args)
+            return
+        if getattr(self, "_gm_counting", False) or self._refused_as_busy():
+            return
 
-    def _gm_confirm_recording(self) -> bool:
+        def ask(said: str) -> None:
+            self._gm_counting = False
+            self._set_status("Ready.")
+            found = re.search(r"Carrying on the recording of (.+: (\d+) game\(s\) left)", said)
+            if found and found.group(2) != "0":
+                if not self._gm_confirm_recording(f"This carries on the recording of {found.group(1)}. "):
+                    return
+                args.append("--yes")
+            self._gm_run(args)      # without --yes no game opens: it says why there is nothing to do
+
+        def failed(_exc: Exception) -> None:
+            self._gm_counting = False
+            self._set_status("Ready.")
+            if self._gm_confirm_recording():
+                self._gm_run(args + ["--yes"])
+
+        self._gm_counting = True
+        self._set_status("Looking up the last recording")
+        self._run_background(lambda: self._cli_preview(["generate-media"] + args), ask, failed)
+
+    def _gm_confirm_recording(self, which: str = "") -> bool:
         return bool(self.messagebox.askyesno(
             "Record games",
-            "Games will open full screen, one after another, until they are recorded or the time is up. "
+            which
+            + "Games will open full screen, one after another, until they are recorded or the time is up. "
             "It starts once nobody has touched the keyboard or mouse for 15 seconds.\n\n"
             "Any key, panel button or mouse click stops it. Start?",
         ))
 
     def _gm_menu_video(self) -> None:
         args = self._gm_selection()
-        if args is not None:
-            wide = getattr(self, "_gm_menu_wide_var", None)
-            self._gm_run(["menu-video"] + args + (["--size", "1280x720"] if wide is not None and wide.get() else []))
+        if args is None:
+            return
+        wide = getattr(self, "_gm_menu_wide_var", None)
+        if wide is not None and wide.get():
+            args += ["--size", "1280x720"]
+        again = [] if self._gm_all_var.get() else self._gm_remake("video")
+        if again is not None:
+            self._gm_run(["menu-video"] + args + again)
 
     def _gm_placeholders(self) -> None:
         args = self._gm_selection()
@@ -15211,6 +15435,15 @@ class _SpinDoctorGUI:
             self._gm_launch_picture_var.set(str(Path(path)))
 
     def _gm_frontend(self) -> None:
+        from . import genmedia
+
+        putin = getattr(self, "_gm_putin_var", None)
+        if (self._global_apply_var.get() and putin is not None and putin.get()
+                and genmedia.no_video_clip(load_config()).exists() and not self.messagebox.askyesno(
+                    "Replace the No Video clip",
+                    "The new clip goes in when it is made, and replaces the No Video clip HyperSpin has now. That "
+                    "one is kept, and Undo last puts it back.\n\nMake it?")):
+            return
         self._gm_run(["placeholders", "--no-video-clip", "--background", self._gm_background_var.get() or "blue"])
 
     def _gm_remove(self) -> None:
@@ -15239,13 +15472,18 @@ class _SpinDoctorGUI:
         except Exception:  # noqa: BLE001 - an unreadable folder just means no batches
             stages = []
         stages.sort(key=lambda s: bool(s.put_in_at))
-        self._gm_stage_names = [s.name for s in stages]
+        before, self._gm_stage_names = self._gm_stage_names, [s.name for s in stages]
         shown = [s.name + (" (put in)" if s.put_in_at else "") for s in stages]
         combo = getattr(self, "_gm_stage_combo", None)
         if combo is None:
             return
         combo.configure(values=shown)
-        self._gm_stage_var.set(shown[0] if shown else "")
+        # The batch just looked at stays picked, for Put in to act on, unless
+        # a new one was made or it went in.
+        was = self._gm_stage_var.get()
+        made = any(s.name not in before and not s.put_in_at for s in stages)
+        keep = [s for s in shown if s == was or s + " (put in)" == was]
+        self._gm_stage_var.set(keep[0] if keep and not made else shown[0] if shown else "")
 
     def _gm_chosen_stage(self) -> str:
         """The chosen batch's name, or "" (after saying so)."""
@@ -15264,10 +15502,60 @@ class _SpinDoctorGUI:
     def _gm_put_in(self) -> None:
         name = self._gm_chosen_stage()
         if name:
-            self._gm_run(["put-in", name])
+            self._gm_ask_put_in(name)
 
     def _gm_put_in_all(self) -> None:
-        self._gm_run(["put-in", "--all"])
+        self._gm_ask_put_in()
+
+    def _gm_ask_put_in(self, batch: str = "") -> None:
+        """Put *batch* (or every waiting one) in.  When that may replace the
+        games' own media, or HyperSpin's own No Video clip, which goes in
+        whatever Replace media says, count the files first and ask."""
+        from . import genmedia
+
+        replaces = self._gm_replaces()      # read once: what is asked about is what runs
+        args = ["put-in", batch or "--all"] + (["--overwrite"] if replaces else [])
+        if not (self._global_apply_var.get() and (replaces or batch)):
+            self._gm_run(args)
+            return
+        if getattr(self, "_gm_counting", False) or self._refused_as_busy():
+            return
+
+        def count() -> tuple[dict, bool]:
+            config = load_config()
+            found = genmedia.replaced_by_put_in(config, self._gm_root(), batch, overwrite=replaces)
+            return ({name: len(paths) for name, paths in found.items()},
+                    [genmedia.no_video_clip(config)] in found.values())
+
+        def ask(counted: tuple[dict, bool]) -> None:
+            self._gm_counting = False
+            self._set_status("Ready.")
+            found, clip = counted
+            n = sum(found.values())
+            what = ("the No Video clip HyperSpin has now" if clip
+                    else f"{n} file{'' if n == 1 else 's'} the games have now")
+            if batch:
+                what += ". "
+            else:
+                lines = [f"{name} ({files})" for name, files in found.items()]
+                lines[10:] = [f"and {len(lines) - 10} more"] if len(lines) > 10 else []
+                what += ", with files from:\n\n" + "\n".join(lines) + "\n\n"
+            if not n or self.messagebox.askyesno(
+                "Replace media",
+                f"This replaces {what}{'The old file is' if n == 1 else 'The old files are'} kept, "
+                f"and Undo last puts {'it' if n == 1 else 'them'} back.\n\nPut it in?",
+            ):
+                self._gm_run(args)
+
+        def failed(exc: Exception) -> None:
+            self._gm_counting = False
+            self._set_status("Ready.")
+            self._report_action_error("generate-media put-in", "Nothing was put in",
+                                      f"Couldn't count what it would replace: {exc}")
+
+        self._gm_counting = True
+        self._set_status("Counting the files this replaces")
+        self._run_background(count, ask, failed)
 
     def _gm_undo(self) -> None:
         self._gm_run(["undo"])
@@ -17045,25 +17333,8 @@ class _SpinDoctorGUI:
         if raw.startswith(_PRESET_SECTION_HEADER_PREFIX):
             self._flash_validation("That's a section header — pick a command below it.")
             return
-        # Catch unfilled `<PLACEHOLDER>` tokens before we shell out — the
-        # CLI would just complain about a literal "<SYSTEM>" path which is
-        # confusing if the user didn't realize the dropdown was a template.
-        if "<" in raw and ">" in raw:
-            self._flash_validation(
-                "The command still contains <PLACEHOLDER> tokens. Replace "
-                "them with real values (e.g. a system name or a path) "
-                "before clicking Run."
-            )
-            return
         try:
-            # posix=False matches Windows quoting (`"foo bar"` stays one token,
-            # backslashes in paths don't get eaten as escapes) — but it leaves
-            # the quote characters themselves in the token, so strip those off
-            # separately (see _dequote_windows_shlex_tokens).
-            win = sys.platform == "win32"
-            args = shlex.split(raw, posix=not win)
-            if win:
-                args = _dequote_windows_shlex_tokens(args)
+            args = _split_command(raw)
         except ValueError as exc:
             self._report_action_error(
                 "custom parse",
@@ -17072,6 +17343,23 @@ class _SpinDoctorGUI:
                 "Common cause: an unmatched quote — make sure every "
                 '"" or \'\' you opened is closed.',
             )
+            return
+        # Catch `<PLACEHOLDER>`s, whole or half removed, before we shell out:
+        # some commands take the name as it is ("mainmenu add MAME>").  They
+        # are all in capitals; "I <3 Cats" and "A <b>" are real values.
+        unfilled = [a for a in args if re.search(r"<[A-Z][A-Z0-9_]*>|<[A-Z][A-Z0-9_]+\b|\b[A-Z][A-Z0-9_]+>", a)]
+        if unfilled:
+            self._flash_validation(
+                " and ".join(f'"{a}"' for a in unfilled)
+                + (" still has" if len(unfilled) == 1 else " still have")
+                + " a placeholder in it. Put a real value there, without the < and >, then click Run."
+            )
+            return
+        deletes = _deletes_for_good(args)
+        if deletes and not self.messagebox.askyesno(
+            "Delete for good?",
+            f"This deletes {deletes}. It can't be undone.\n\nRun it?",
+        ):
             return
         self._run_cli("spindoctor", args)
 
@@ -17264,6 +17552,8 @@ class _SpinDoctorGUI:
             return False
 
         self._proc_on_complete = on_complete
+        # Only once it runs: a start refused as busy must leave the running one's.
+        self._test_run_active = _launches_games(args)
         self._reader_thread = threading.Thread(
             target=self._pump_output,
             args=(self._proc, on_complete, hidden),
@@ -17614,11 +17904,11 @@ class _SpinDoctorGUI:
                 outcome = self._current_run.outcome
                 was_dry_run = self._current_run.dry_run
                 if was_dry_run and marker.rc == 0 and not stopped:
-                    footer = (
+                    footer = _SCAN_ONLY_FOOTERS.get(getattr(self, "_run_label", ""), (
                         "\n=== DRY RUN COMPLETE ===\n"
                         "This was a preview. To make the changes, turn on Apply changes and "
                         "run it again. In Console, add --apply to the command.\n"
-                    )
+                    ))
                     self._append_output(footer)
                     self._current_run.append(footer)
                 self._maybe_save_run_log(self._current_run)
@@ -17665,6 +17955,7 @@ class _SpinDoctorGUI:
             # chain instead of starting the next step.
             self._proc = None
             self._proc_on_complete = None
+            self._test_run_active = False
             self._in_stopped_callback = stopped
             if marker.callback is not None:
                 try:
@@ -17695,6 +17986,7 @@ class _SpinDoctorGUI:
                 # what raised above. Each of these is individually guarded
                 # because a TclError on one widget shouldn't stop the others.
                 self._proc = None
+                self._test_run_active = False
                 self._current_run = None
                 self._run_started_monotonic = None
                 self._run_label = ""

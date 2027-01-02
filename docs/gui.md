@@ -65,10 +65,16 @@ when its option or setting is mistyped.
 
 ### Diagnostics
 
-Read-only cabinet inspection: preflight (`doctor`, tools inventory, full audit),
+Cabinet inspection: preflight (`doctor`, tools inventory, full audit),
 system audits, duplicates, misplaced/orphan files, disc/archive checks, search,
 DAT verification (XML DATs, not ClrMamePro text files), coverage, playtime and previews.
-Reports and caches may be created.
+Reports and caches may be created. With **Apply changes** on, **Run health check**
+asks whether to repair what it can, too; **Restore RocketLauncher settings** and
+**Fix lost play times** write. The scans only report: move misplaced games with
+`find-misplaced --all --apply` in Console, and delete orphan media with
+`find-orphan-media --all --apply` in a terminal, which asks first. A scan that
+couldn't read a wheel's database says how many wheels it didn't check. A
+**Report CSV** name without a folder is saved in `output_dir`.
 
 ![Diagnostics](screenshots/02-diagnostics.png)
 
@@ -174,7 +180,9 @@ dimmed them.
 ### Lightgun
 
 Detect Sinden/DemulShooter installations, audit hooks and User Functions, and
-configure system launch hooks. See [light-gun limitations](lightgun.md).
+configure system launch hooks. Target and Extra args clear when the system
+changes. **Configure system** asks before it replaces a command RocketLauncher
+already runs for that system. See [light-gun limitations](lightgun.md).
 
 ![Lightgun](screenshots/10-lightgun.png)
 
@@ -236,8 +244,15 @@ an error (`FAIL`). Errors in the window itself are listed too. For durable recov
 ### Console
 
 Choose an editable categorized preset or enter CLI arguments, without the
-`spindoctor` prefix. Replace placeholders before running. Explicit flags govern
-Console operations; inspect the command before executing.
+`spindoctor` prefix. Replace placeholders before running: a command with one
+left in it (`<SYSTEM>`), or half of one (`MAME>`), is refused. Put quotes around
+a value with spaces (`--set genre="Beat 'em up"`, `"D:\My Games\"`); they never
+become part of it, and a backslash is always just a backslash. Explicit flags govern
+Console operations; inspect the command before executing. One that deletes for
+good, such as `curate --action delete --apply --yes`, or replaces media without
+keeping it, such as `fetch-media --overwrite --apply`, asks first. **Stop** ends
+`test --apply` and `generate-media record --apply` as on their own pages: the
+game is closed and its play statistics are put back.
 
 ![Console](screenshots/16-console.png)
 

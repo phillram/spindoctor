@@ -584,13 +584,18 @@ def audit_system_wiring(system_name: str, config: Config,
     return status
 
 
-def detect_lightgun_wiring(config: Config) -> dict[str, str]:
+def detect_lightgun_wiring(config: Config, unreadable: Optional[dict[str, OSError]] = None,
+                           ) -> dict[str, str]:
     """Every system already wired for light guns → how, sorted by name.
 
     ``"Pre_Launch_App"`` for a DemulShooter hook in the system's RL INI,
     else ``"User Functions: <where>"`` when its User Functions files start
     the gun software (see :meth:`SystemLightgunStatus.user_functions_where`).
+    A system whose settings can't be read is left out, and added to
+    *unreadable*.
     """
+    if unreadable is None:
+        unreadable = {}
     if not config.rocketlauncher_dir:
         return {}
     settings = Path(config.rocketlauncher_dir) / "Settings"
@@ -603,12 +608,16 @@ def detect_lightgun_wiring(config: Config) -> dict[str, str]:
                   if ini.name.lower() not in skip]
     candidates += [(ini, ini.parent.name) for ini in settings.glob("*/Emulators.ini")]
     for ini, system in candidates:
-        body = _read_windows_text(ini)
+        try:
+            body = _read_windows_text(ini)
+        except OSError as e:
+            unreadable[system] = e
+            continue
         if DEMULSHOOTER_PRE_RE.search(body):
             found[system] = "Pre_Launch_App"
     user_functions = index_user_functions(Path(config.rocketlauncher_dir))
     if user_functions.files:
-        for system in sorted({s for _ini, s in candidates} - set(found)):
+        for system in sorted({s for _ini, s in candidates} - set(found) - set(unreadable)):
             status = audit_system_wiring(system, config, user_functions=user_functions)
             if status is not None and status.wired_via_user_functions:
                 found[system] = f"User Functions: {status.user_functions_where()}"
@@ -629,6 +638,7 @@ class WirePlan:
     section: str = "Settings"     # [ROMS] in a folder-layout Emulators.ini
     replace_pre: bool = False
     replace_post: bool = False
+    changes_ini: bool = True      # False when the INI has both commands already
     notes: list[str] = field(default_factory=list)
     # Reasons the hooks may do harm, e.g. the gun software starting twice.
     warnings: list[str] = field(default_factory=list)
@@ -698,6 +708,7 @@ def plan_wire_system(
         section=section,
     )
     body = _read_windows_text(ini_path)
+    plan.changes_ini = _with_hooks(body, plan) != body
     # Each key holds one command, so whatever is there now has to give way.
     existing_pre = _ini_key_value(body, section, "Pre_Launch_App")
     existing_post = _ini_key_value(body, section, "Post_Launch_App")
@@ -741,7 +752,7 @@ def apply_wire_plan(plan: WirePlan, config: Config) -> Path:
 
     Only ``Pre_Launch_App`` / ``Post_Launch_App`` change; the plan points at
     a settings file that already exists (see :func:`plan_wire_system`).
-    Callers back the file up first when the plan replaces a command.
+    Callers back the file up first when ``plan.changes_ini``.
     """
     ini_path = plan.ini_path
     from .rocketlauncher import _read_windows_text_with_encoding
@@ -749,17 +760,21 @@ def apply_wire_plan(plan: WirePlan, config: Config) -> Path:
     body, encoding = _read_windows_text_with_encoding(ini_path)
     bom = "\ufeff" if body.startswith("\ufeff") else ""
     body = body.lstrip("\ufeff")
-    body = _upsert_ini_key(body, plan.section, "Pre_Launch_App",
-                           plan.pre_launch_command)
-    body = _upsert_ini_key(body, plan.section, "Post_Launch_App",
-                           plan.post_launch_command)
-    atomic_write_bytes(ini_path, (bom + body).encode(encoding, errors="surrogateescape"))
+    wired = _with_hooks(body, plan)
+    if wired != body:
+        atomic_write_bytes(ini_path, (bom + wired).encode(encoding, errors="surrogateescape"))
     return ini_path
+
+
+def _with_hooks(body: str, plan: WirePlan) -> str:
+    """INI *body* with the commands of *plan*."""
+    body = _upsert_ini_key(body, plan.section, "Pre_Launch_App", plan.pre_launch_command)
+    return _upsert_ini_key(body, plan.section, "Post_Launch_App", plan.post_launch_command)
 
 
 def _ini_section_span(body: str, section: str) -> Optional[tuple[int, int]]:
     """Where the lines of ``[section]`` start and end in INI *body*, or None."""
-    header = re.search(rf"^\[{re.escape(section)}\][ \t]*(?=\r?$)", body,
+    header = re.search(rf"^[ \t]*\[{re.escape(section)}\][ \t]*(?:[;#][^\r\n]*)?(?=\r?$)", body,
                        re.IGNORECASE | re.MULTILINE)
     if header is None:
         return None
@@ -808,6 +823,8 @@ def _upsert_ini_key(body: str, section: str, key: str, value: str) -> str:
         chunk = key_re.sub(lambda _: replacement, chunk, count=1)
     else:
         eol = "\r\n" if "\r\n" in body else "\n"
-        chunk = chunk.rstrip() + f"{eol}{key}={value}{eol}"
+        # Blank lines at the end keep the next section apart: stay above them.
+        tail = re.search(r"(?:\r?\n[ \t]*)*\Z", chunk)
+        chunk = chunk[:tail.start()] + f"{eol}{key}={value}" + (tail.group() or eol)
 
     return body[:start] + chunk + body[end:]

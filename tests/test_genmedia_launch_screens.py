@@ -350,6 +350,17 @@ def test_put_in_leaves_a_screen_made_since_and_overwrite_replaces_only_its_own_n
     assert result.manifest_path is not None
 
 
+def test_a_screen_left_out_replaces_nothing_until_its_batch_is_named(cfg):
+    assert _run("launch-screens", "-s", "NES", "-g", "Bravo", "--apply").exit_code == 0
+    root = genmedia.stage_root(cfg)
+    [stage] = genmedia.list_stages(root)
+    own = _picture(_fade_dir(cfg) / "NES" / "Bravo" / "Layer 1.jpg", (32, 18))
+    _run("put-in", stage.name, "--apply")
+    assert len(genmedia.Stage.load(stage.folder).left_out) == 2     # the whole screen
+    assert genmedia.replaced_by_put_in(cfg, root) == {}
+    assert genmedia.replaced_by_put_in(cfg, root, stage.name) == {stage.name: [own]}
+
+
 def test_a_batch_made_for_another_layer_2_name_is_not_put_in(cfg, monkeypatch):
     assert _run("launch-screens", "-s", "NES", "-g", "Bravo", "--apply").exit_code == 0
     stage = genmedia.list_stages(genmedia.stage_root(cfg))[0]

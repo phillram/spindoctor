@@ -10,6 +10,7 @@ import pytest
 from click.testing import CliRunner
 
 from spindoctor.cli import cli
+from spindoctor.config import save_config
 from spindoctor.database import DatabaseParseError, load_database, unreadable_databases
 from tests.helpers import build_nes_library
 
@@ -45,6 +46,22 @@ def test_commands_over_every_wheel_skip_it(tmp_path, config_home, command):
     assert result.exception is None or isinstance(result.exception, SystemExit), result.exception
     assert result.exit_code == 0, result.output
     assert "Skipping snes" in result.output
+
+
+@pytest.mark.parametrize("command", [
+    "find-dupes", "find-misplaced", "find-orphan-media", "check-discs", "check-archive-ext", "curate"])
+def test_a_scan_that_skipped_a_wheel_is_not_clean(tmp_path, config_home, command):
+    cfg, broken = _library_with_a_broken_wheel(tmp_path)
+    (tmp_path / "rl").mkdir()
+    cfg.rocketlauncher_dir = str(tmp_path / "rl")
+    save_config(cfg)
+    result = CliRunner().invoke(cli, [command, "--all"])
+    assert result.exit_code == 0, result.output
+    assert "Clean" not in result.output
+    assert "1 wheel(s) weren't" in " ".join(result.output.split())
+
+    broken.write_text('<menu><game name="Chrono Trigger"/></menu>', encoding="utf-8")
+    assert "Clean" in CliRunner().invoke(cli, [command, "--all"]).output
 
 
 def test_update_db_all_apply_leaves_the_broken_list_alone(tmp_path, config_home):
