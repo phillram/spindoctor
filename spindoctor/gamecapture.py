@@ -26,7 +26,6 @@ and at once when someone uses the keyboard, a control panel or a mouse button.
 """
 from __future__ import annotations
 
-import fnmatch
 import random
 import re
 import shlex
@@ -37,7 +36,7 @@ from typing import Callable, Optional
 
 from . import _testrun, clips, gametest, placeholders
 from .config import Config
-from .genmedia import GameState, PartCopy, Stage, WheelState, matching, media_file, takes_part_video
+from .genmedia import GameState, PartCopy, Stage, WheelState, matching, media_file, name_matches, takes_part_video
 from .not_games import NotGames
 from .rl_rom_paths import _raw_game_names, _RomLookup
 
@@ -80,8 +79,7 @@ class CaptureSettings:
         """*game*'s own presses and play keys: the first line of the keys file
         whose pattern matches its name or title (``*`` and ``?``, any case)."""
         for pattern, presses, play in self.own_keys:
-            p = pattern.strip().lower()
-            if any(text and fnmatch.fnmatchcase(text.lower(), p) for text in (game, title)):
+            if name_matches(pattern, *filter(None, (game, title))):
                 return [tuple(x) for x in presses], list(play)
         return None
 
@@ -258,6 +256,7 @@ class CapturePlan:
     #: Later disks, sides and tapes that get their first part's video copied, not launched.
     copies: list[PartCopy] = field(default_factory=list)
     left_parts: int = 0     # later parts left out: their first part's media is no better than theirs
+    got_video: list[GameState] = field(default_factory=list)    # of a run carried on: not to record any more
 
     @property
     def games(self) -> int:
@@ -812,7 +811,9 @@ def record(
         summary = gametest.run_plan(
             config, plan.plan, settings, platform, run_dir=run_dir, on_result=on_result, cleanup=cleanup,
             runner_class=make, kind=KIND,
-            run_info={"stage": str(stage.folder), "capture": asdict(capture)})
+            run_info={"stage": str(stage.folder), "capture": asdict(capture),
+                      # Recorded although they had one: carrying on doesn't skip these.
+                      "had_video": [list(key) for key, game in plan.states.items() if not wants(game, capture.video)]})
     finally:
         platform.keep_display_on(False)
         inputs.close()
@@ -826,6 +827,19 @@ def unfinished_run(config: Config) -> Optional[tuple[Path, dict]]:
         if not info.get("finished") and info.get("stage") and Path(info["stage"]).is_dir():
             return folder, info
     return None
+
+
+def describe_run(run_dir: Path, info: dict) -> str:
+    """Which recording *run_dir* is: "NES started 2026-11-22 10:00"."""
+    wheels = sorted({r.get("System", "") for r in gametest.read_csv(run_dir / "plan.csv")} - {""})
+    named = ", ".join(wheels[:3]) + (f", and {len(wheels) - 3} more" if len(wheels) > 3 else "")
+    started = str(info.get("started") or "")[:16].replace("T", " ")
+    return " started ".join(filter(None, (named, started))) or run_dir.name
+
+
+def close_run(run_dir: Path) -> None:
+    """Nothing of *run_dir* is left to record: :func:`unfinished_run` passes it over."""
+    gametest._save_run(run_dir, {**gametest.read_run(run_dir), "finished": True})
 
 
 def resumed_settings(info: dict) -> CaptureSettings:
@@ -854,9 +868,19 @@ def clip_box(value) -> tuple[int, int]:
 
 def resumed_plan(config: Config, run_dir: Path, states: list[WheelState]) -> CapturePlan:
     """The games of a run that didn't finish; ``run_plan`` skips the done ones
-    (and entries that aren't games, which an older version may have planned)."""
+    (and entries that aren't games, which an older version may have planned).
+    Games that got a video since the run started are left out.  A run from
+    an older version doesn't say which had one already: it keeps them all."""
     plan = gametest.plan_from_rows(gametest.read_csv(run_dir / "plan.csv"))
     gametest.skip_not_games(config, plan)
     games = {(s.system, g.name): g for s in states for g in s.games}
+    info = gametest.read_run(run_dir)
+    video = resumed_settings(info).video
+    keep = {tuple(key) for key in info.get("had_video") or []}
+    keep |= {(r["System"], r["Game"]) for r in gametest.read_csv(run_dir / "results.csv")}
+    got = [(g.system, g.game) for g in plan.games if "had_video" in info and g.launch
+           and (g.system, g.game) not in keep and (g.system, g.game) in games
+           and not wants(games[(g.system, g.game)], video)]
+    plan.games = [g for g in plan.games if (g.system, g.game) not in got]
     return CapturePlan(plan, {(g.system, g.game): games[(g.system, g.game)] for g in plan.games
-                              if (g.system, g.game) in games})
+                              if (g.system, g.game) in games}, got_video=[games[key] for key in got])

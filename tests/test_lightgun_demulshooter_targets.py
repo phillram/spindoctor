@@ -9,6 +9,7 @@ target runs Dreamcast games.
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from click import unstyle
@@ -205,6 +206,69 @@ def test_configure_says_and_backs_up_what_it_replaces(tmp_path, config_home, hoo
 
     # Nothing of anyone's is left to replace.
     assert "replaced" not in configure("--apply")
+    assert find_sidecars(ini) == [backup]
+
+
+def test_the_gui_asks_before_it_replaces_another_programs_command(tmp_path, config_home, monkeypatch):
+    """Configure system wrote over it at one click, and said so only afterward."""
+    from tests.test_gui import _genmedia_logic_app, _Value
+
+    before, after = r"C:\Tools\JoyToKey.exe (menu)", r"C:\Tools\SetRes.exe 640 480"
+    cfg, ini = _cabinet(tmp_path, "Sega Model 2",
+                        f"[Settings]\nDefault_Emulator=Emu\nPre_Launch_App={before}\nPost_Launch_App={after}\n")
+    _write(Path(cfg.rocketlauncher_dir) / "Modules" / "DemulShooter" / "DemulShooter.exe")
+    save_config(cfg)
+    app = _genmedia_logic_app(monkeypatch, apply=True)
+    app._lg_system_var, app._lg_target_var, app._lg_extra_args_var = _Value("Sega Model 2"), _Value(), _Value()
+    app._global_verbose_var = _Value(False)
+    app._cli_preview = lambda args: CliRunner().invoke(cli, args, env={"COLUMNS": "1000"}).stdout
+    app.messagebox.askyesno.return_value = False
+    app._run_lg_configure()
+    asked = app.messagebox.askyesno.call_args.args[1]
+    assert f"Before a game: {before}\nAfter a game: {after}\n" in asked and "backed up first" in asked
+    app._run_cli.assert_not_called()
+    app.messagebox.askyesno.return_value = True
+    app._run_lg_configure()
+    configure = ["lightgun", "configure", "--system", "Sega Model 2"]
+    app._run_cli.assert_called_once_with("spindoctor", configure + ["--apply"])
+
+    app.messagebox.askyesno.reset_mock()
+    app._global_apply_var.set(False)
+    app._run_lg_configure()         # a preview only says it
+    app._run_cli.assert_called_with("spindoctor", configure)
+    app._global_apply_var.set(True)
+    ini.write_text("[Settings]\nDefault_Emulator=Emu\n", encoding="utf-8")
+    app._run_lg_configure()         # nothing there to replace
+    app._run_cli.assert_called_with("spindoctor", configure + ["--apply"])
+    app.messagebox.askyesno.assert_not_called()
+
+    # Not looked up: nothing is written unasked.
+    app._run_background = lambda _work, _done, failed: failed(OSError("no answer"))
+    app._report_action_error = Mock()
+    calls = app._run_cli.call_count
+    app._run_lg_configure()
+    assert app._run_cli.call_count == calls and app._report_action_error.called
+
+
+def test_configure_backs_up_also_when_it_only_adds_lines(tmp_path, config_home):
+    """Only replacing a command made a backup, so there was no way back."""
+    body = "[Settings]\nDefault_Emulator=Emu\n"
+    cfg, ini = _cabinet(tmp_path, "Sega Model 2", body)
+    _write(Path(cfg.rocketlauncher_dir) / "Modules" / "DemulShooter" / "DemulShooter.exe")
+    save_config(cfg)
+
+    def configure(*flags):
+        result = CliRunner().invoke(cli, ["lightgun", "configure", "--system", "Sega Model 2", *flags])
+        assert result.exit_code == 0, result.output
+        return " ".join(unstyle(result.output).split())
+
+    assert "backed up first" in configure()
+    configure("--apply")
+    backup, = find_sidecars(ini)
+    assert backup.read_text(encoding="utf-8") == body
+    # A second run changes nothing, so it needs no copy.
+    assert "backed up first" not in configure()
+    assert "already in" in configure("--apply")
     assert find_sidecars(ini) == [backup]
 
 

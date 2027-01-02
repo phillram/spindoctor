@@ -5,6 +5,7 @@ is started and no screen is recorded.
 """
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -700,6 +701,54 @@ def test_resume_from_the_command_line(desktop):
     out = _cli("--resume", "--apply", "--yes").output
     assert "1 game(s) left" in out and "file(s) made" in out and len(fake.launches) == 3
     assert "no unfinished recording" in _cli("--resume").output
+
+
+def _has_video(cfg, *games):
+    folder = cfg.media_dir / "NES" / "Video"
+    folder.mkdir(parents=True, exist_ok=True)
+    for game in games:
+        (folder / f"{game}.mp4").write_bytes(MP4 + b"real")
+
+
+def test_carrying_on_names_the_wheel_and_skips_games_that_got_a_video(desktop):
+    """It didn't say which wheel it took up again, and recorded games that had
+    got a video since the run stopped."""
+    cfg, fake = desktop
+    assert "Stopped early" in _cli("-s", "NES", "--wait", "5", "--seconds", "20", "--minutes", "1", "--apply",
+                                   "--yes").output
+    run_dir, info = gamecapture.unfinished_run(cfg)
+    _has_video(cfg, "Charlie")
+    out = _cli("--resume").output
+    assert f"the recording of NES started {info['started'][:16].replace('T', ' ')}" in out.replace("\n", " ")
+    assert "0 game(s) left" in out and "1 game(s) got a video since" in out and "Charlie" in out
+    assert gamecapture.unfinished_run(cfg)[0] == run_dir     # a preview leaves the run alone
+    launched = len(fake.launches)
+    assert _cli("--resume", "--apply", "--yes").exit_code == 0 and len(fake.launches) == launched
+    assert gamecapture.unfinished_run(cfg) is None           # nothing left: it isn't offered again
+
+
+@pytest.mark.parametrize("older_version", [False, True])
+def test_carrying_on_still_records_games_that_had_a_video_when_it_started(desktop, older_version):
+    cfg, _fake = desktop
+    _has_video(cfg, "Alpha", "Bravo", "Charlie")
+    _cli("-s", "NES", "--wait", "5", "--seconds", "20", "--minutes", "1", "--overwrite", "--apply", "--yes")
+    if older_version:       # its run.json doesn't say which games had one
+        file = gamecapture.unfinished_run(cfg)[0] / "run.json"
+        info = json.loads(file.read_text(encoding="utf-8"))
+        del info["had_video"]
+        file.write_text(json.dumps(info), encoding="utf-8")
+    out = _cli("--resume").output
+    assert "1 game(s) left" in out and "since" not in out
+
+
+def test_carrying_on_leaves_what_the_run_recorded_before_alone(desktop):
+    cfg, _fake = desktop
+    _cli("-s", "NES", "--wait", "5", "--seconds", "20", "--minutes", "1", "--put-in", "--apply", "--yes")
+    assert "since" not in _cli("--resume").output       # Alpha's and Bravo's videos are the run's own
+    video = cfg.media_dir / "NES" / "Video"
+    (video / "Alpha.mp4").unlink()                      # a bad take: taken out on purpose
+    _cli("--resume", "--put-in", "--apply", "--yes")
+    assert sorted(p.name for p in video.glob("*.mp4")) == ["Bravo.mp4", "Charlie.mp4"]
 
 
 def test_resuming_presses_nothing_it_wasnt_told_to():

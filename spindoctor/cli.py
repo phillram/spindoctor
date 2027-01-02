@@ -91,6 +91,23 @@ def _cfg() -> Config:
     return load_config()
 
 
+_WHEELS_SKIPPED = "spindoctor.wheels_skipped"
+
+
+def _wheels_skipped() -> int:
+    """How many wheels :func:`_resolve_systems` left out as unreadable."""
+    ctx = click.get_current_context(silent=True)
+    return ctx.meta.get(_WHEELS_SKIPPED, 0) if ctx is not None else 0
+
+
+def _print_nothing_found(nothing: str, clean: str) -> None:
+    """The last line of a scan without findings: *clean* only when it checked
+    every wheel, else *nothing* and how many it didn't check."""
+    skipped = _wheels_skipped()
+    console.print(f"\n[yellow]{nothing}, but {skipped} wheel(s) weren't checked (named above).[/yellow]"
+                  if skipped else f"\n[green]Clean — {clean}[/green]")
+
+
 def _resolve_systems(config: Config, system: Optional[str], all_systems: bool,
                      *, with_main_menu: bool = False, own_games: bool = False) -> list[str]:
     # Synthetic wheels (Favorites, Recently Played, Most Played) are generated
@@ -131,6 +148,9 @@ def _resolve_systems(config: Config, system: Optional[str], all_systems: bool,
                 f"Restore it from a backup or fix it in HyperHQ.[/yellow]\n"
                 f"[dim]  {escape(reason)}[/dim]"
             )
+        ctx = click.get_current_context(silent=True)
+        if ctx is not None:
+            ctx.meta[_WHEELS_SKIPPED] = len(broken)
         return [s for s in real if s not in broken]
     if system:
         # Windows opens "nes" as "NES", but the settings are kept under "NES".
@@ -1966,7 +1986,7 @@ def find_dupes(system, all_systems, cross_systems, by_content):
             console.print("[green]✓[/green] no cross-system overlap")
 
     if total == 0:
-        console.print("\n[green]Clean — no duplicates detected.[/green]")
+        _print_nothing_found("No duplicates found", "no duplicates detected.")
     else:
         console.print(f"\n[yellow]{total}[/yellow] duplicate group(s) total.")
 
@@ -2056,7 +2076,7 @@ def find_misplaced(system, all_systems, apply_moves_flag, undo, manifest_name, v
         all_items.extend(items)
 
     if total == 0:
-        console.print("\n[green]Clean — every ROM lives in a matching folder.[/green]")
+        _print_nothing_found("No misplaced ROMs found", "every ROM lives in a matching folder.")
         return
 
     console.print(f"\n[yellow]{total}[/yellow] misplaced ROM(s) total.")
@@ -2350,7 +2370,7 @@ def curate(system, all_systems, regions, include_proto, prefer_revision,
             f"\n[yellow]{len(only_files)} file(s) stay, because something changed since the list was "
             f"made, or other files of the same disc aren't on it:[/yellow] {escape(', '.join(path.name for path in only_files))}")
     if total_retire == 0:
-        console.print("\n[green]Clean — nothing to curate.[/green]")
+        _print_nothing_found("Nothing to curate", "nothing to curate.")
         return
 
     if not apply_changes:
@@ -2403,7 +2423,7 @@ def find_orphan_media(system, all_systems, apply_changes, verbose):
     systems = _resolve_systems(config, system, all_systems, with_main_menu=True)
 
     grand_total = 0
-    skipped = 0
+    skipped = _wheels_skipped()
     pending_delete: list = []
     use = MediaUse(config)
     for sys_name in systems:
@@ -2538,7 +2558,7 @@ def check_discs_cmd(system, all_systems):
         total_per_disc += len(report.per_disc)
 
     if total_issues == 0 and total_per_disc == 0:
-        console.print("\n[green]Clean — all multi-disc layouts are intact.[/green]")
+        _print_nothing_found("No disc problems found", "all multi-disc layouts are intact.")
         return
     parts = []
     if total_issues:
@@ -2634,8 +2654,8 @@ def check_archive_ext(system, all_systems):
     if rules is None:
         console.print(f"{total_opened} archive(s) listed.")
     elif total_mismatches == 0:
-        console.print(f"[green]Clean — a game file in each of the {total_opened} archive(s) "
-                      f"RocketLauncher unpacks.[/green]")
+        each = f"a game file in each of the {total_opened} archive(s) RocketLauncher unpacks"
+        _print_nothing_found(f"There is {each}", f"{each}.")
     else:
         console.print(
             f"[yellow]{total_mismatches}[/yellow] of {total_opened} archive(s) RocketLauncher unpacks "
@@ -9441,6 +9461,47 @@ def _gen_states(config: Config, systems, all_systems: bool) -> list:
     return [genmedia.wheel_state(config, w) for w in wheels]
 
 
+def _gen_unmatched(states, games) -> None:
+    """Name every ``--game`` that fits no game on the wheels (*states*), so a
+    mistyped or left-over name doesn't read as "nothing is missing"."""
+    from . import genmedia
+
+    read = [s for s in states if not s.problem]
+    if not read:
+        return
+    where = escape(read[0].system) if len(read) == 1 else "the wheels picked"
+    for name in genmedia.unmatched(((g.name, g.title) for s in read for g in s.games), games):
+        err_console.print(f"[yellow]No game matching \"{escape(name)}\" on {where}.[/yellow] Check the name.")
+
+
+def _gen_print_left_out(plan, verbose: bool = False) -> None:
+    """Why files of *plan* stay in staging: each file, or one line per reason
+    when they are many."""
+    if verbose or len(plan) <= 10:
+        for p in plan:
+            console.print(f"  [dim]left out: {escape(p.item.system)} > {escape(p.item.title)}: {escape(p.why)}[/dim]")
+        return
+    reasons: dict = {}
+    for p in plan:
+        reasons[p.why] = reasons.get(p.why, 0) + 1
+    ranked = sorted(reasons.items(), key=lambda r: -r[1])
+    for why, n in ranked[:10]:
+        console.print(f"  [dim]left out: {n} file(s): {escape(why)}[/dim]")
+    if len(ranked) > 10:
+        console.print(f"  [dim]left out: {sum(n for _why, n in ranked[10:])} more, for other reasons "
+                      "(--verbose lists them).[/dim]")
+
+
+def _gen_print_replaced(plan) -> None:
+    """How many files of the user's own ``--overwrite`` replaces."""
+    from . import genmedia
+
+    n = len(genmedia.replaced_media(plan))
+    if n:
+        console.print(f"[yellow]{n} of them replace{'s' if n == 1 else ''} a file that is there now[/yellow] "
+                      "(kept: undo puts it back).")
+
+
 def _gen_bad_video(game) -> str:
     """For a game whose video place holds a file with no video or picture in
     it, that file and what it holds (marked up), else ""."""
@@ -9524,24 +9585,23 @@ def _gen_staged(stage, errors: list, *, config: Optional[Config] = None, put_in:
     from . import genmedia
 
     try:
-        plan = genmedia.plan_put_in(config, stage, overwrite=overwrite)
-        result = (genmedia.put_in(config, stage, plan, overwrite=overwrite)
-                  if any(p.action != "skip" for p in plan) else None)
+        plan = genmedia.plan_put_in(config, stage, overwrite=overwrite, waiting=True)
+        result = genmedia.put_in(config, stage, plan, overwrite=overwrite)
     except (genmedia.GenMediaError, OSError) as exc:
         err_console.print(f"[red]Not put in: {escape(str(exc))}[/red]")
         console.print(f"Put it in later: [cyan]spindoctor generate-media put-in \"{escape(stage.name)}\" --apply[/cyan]")
         sys.exit(1)
-    left = sum(1 for p in plan if p.action == "skip")
-    console.print(f"[green]{len(result.imported) if result else 0} file(s) put in[/green]"
-                  + (f", {left} left out (their places are filled)" if left else "") + ".")
-    for path, why in result.skipped if result else ():
+    left = [p for p in plan if p.action == "skip"]
+    console.print(f"[green]{len(result.imported)} file(s) put in[/green]"
+                  + (f", {len(left)} left out" if left else "") + ".")
+    _gen_print_left_out(left)
+    for path, why in result.skipped:
         console.print(f"  [yellow]left out:[/yellow] {escape(path.name)}: {escape(why)}")
         _mark_failed()
-    if result:
-        _gen_print_stills(plan, result)
+    _gen_print_stills(plan, result)
     _print_import_videos(result)
     _print_record_error(result)
-    if result and result.manifest_path:
+    if result.manifest_path:
         console.print("[cyan]spindoctor generate-media undo --apply[/cyan] takes them out again.")
 
 
@@ -9626,6 +9686,7 @@ def generate_media_list(systems, all_systems, games, details, as_json, csv_path)
 
     config = _gen_config()
     states = _gen_states(config, systems, all_systems)
+    _gen_unmatched(states, games)
     rows = [g for s in states for g in genmedia.matching(s.games, games)]
     lacking = [g for g in rows if g.wheel != "yes" or g.video not in ("yes", "parent")]
     staged = genmedia.waiting_files(genmedia.stage_root(config))
@@ -9834,6 +9895,7 @@ def generate_media_wheel(systems, all_systems, games, style, font, colors, effec
         sys.exit(2)
     config = _gen_config()
     states = _gen_states(config, systems, all_systems)
+    _gen_unmatched(states, games)
     local = None if no_copy else genmedia.LocalPictures(config)
     jobs, hidden, drawn_before = [], 0, 0
     for s in states:
@@ -10001,7 +10063,14 @@ def generate_media_record(systems, games, count, seconds, wait, settle, minutes,
                                             [genmedia.wheel_state(config, w) for w in sorted(wheels)])
             done = {(r["System"], r["Game"]) for r in gametest.read_csv(run_dir / "results.csv")}
             left = sum(1 for g in plan.plan.to_launch if (g.system, g.game) not in done)
-            console.print(f"Carrying on {escape(run_dir.name)}: {left} game(s) left.")
+            console.print(f"Carrying on the recording of {escape(gamecapture.describe_run(run_dir, info))}: "
+                          f"{left} game(s) left.  [dim]{escape(str(run_dir))}[/dim]")
+            if plan.got_video:
+                got = plan.got_video
+                console.print(f"{len(got)} game(s) got a {'video' if capture.video else 'video or still'} since, "
+                              "so they are left out: "
+                              + escape(", ".join(g.title or g.name for g in got[:10]))
+                              + (f", and {len(got) - 10} more" if len(got) > 10 else "") + ".")
         else:
             capture = gamecapture.CaptureSettings(
                 wait=wait, settle=settle, seconds=seconds, minutes=minutes, video=not screenshots, sound=not no_sound,
@@ -10011,7 +10080,9 @@ def generate_media_record(systems, games, count, seconds, wait, settle, minutes,
                 stop_after_failures=stop_after_failures)
             if not systems:
                 raise genmedia.GenMediaError("Name the wheel to record with --system.")
-            plan = gamecapture.plan_capture(config, _gen_states(config, systems, False), patterns=games,
+            states = _gen_states(config, systems, False)
+            _gen_unmatched(states, games)
+            plan = gamecapture.plan_capture(config, states, patterns=games,
                                             count=count, video=not screenshots, show_hidden=show_hidden,
                                             overwrite=overwrite, copy_parts=not no_copy, skip_stills=skip_stills)
             left = plan.games
@@ -10065,6 +10136,9 @@ def generate_media_record(systems, games, count, seconds, wait, settle, minutes,
             errors = _gen_copy_parts(stage, plan.copies)
             stage.finish()
             _gen_staged(stage, errors, config=config, put_in=put_in_after, overwrite=overwrite)
+        elif resume and apply_changes:
+            gamecapture.close_run(run_dir)
+            console.print("Nothing is left to record, so this recording counts as finished.")
         return
     need = format_duration(capture.estimate(left))
     limit = (f" It stops after {capture.minutes} minutes; --resume carries on."
@@ -10162,7 +10236,9 @@ def generate_media_placeholders(systems, all_systems, games, frontend, kind, bac
     config = _gen_config()
     picked = []
     if not frontend:
-        for s in _gen_states(config, systems, all_systems):
+        states = _gen_states(config, systems, all_systems)
+        _gen_unmatched(states, games)
+        for s in states:
             for why in filter(None, (s.problem, s.video_problem)):
                 console.print(f"[yellow]{escape(s.system)}:[/yellow] {escape(why)}")
             picked += genmedia.plan_placeholders(s, games=games, show_hidden=show_hidden, redo=redo)
@@ -10256,6 +10332,7 @@ def generate_media_menu_video(systems, all_systems, games, count, seconds, start
     size = size or clips.CLIP_SIZE
     config = _gen_config()
     states = _gen_states(config, systems, all_systems)
+    _gen_unmatched(states, games)
     menu = genmedia.wheel_state(config, genmedia.MAIN_MENU)
     jobs = [genmedia.plan_menu_video(menu, s, games=games, count=count, overwrite=overwrite) for s in states]
     ready = [j for j in jobs if j.clips]
@@ -10348,6 +10425,7 @@ def generate_media_launch_screens(systems, all_systems, games, picture, frame_at
         sys.exit(1)
     slots = () if "none" in art else tuple(art or launchscreen.DEFAULT_ART)
     states = _gen_states(config, systems, all_systems)
+    _gen_unmatched(states, games)
     settings: dict = {}
     jobs: list = []
     for state in states:
@@ -10433,11 +10511,13 @@ def generate_media_remove(systems, all_systems, games, kinds, apply_changes):
         err_console.print(f"[red]{escape(str(exc))}[/red]")
         sys.exit(1)
     removed = 0
+    states = {w: genmedia.wheel_state(config, w) for w in wheels} if games else {}
+    _gen_unmatched(states.values(), games)
     for system, folder in genmedia.standin_folders(config, wheels):
         found = placeholders.find(folder, kinds)
         names = None
         if games:
-            wanted = {g.name for g in genmedia.matching(genmedia.wheel_state(config, system).games, games)}
+            wanted = {g.name for g in genmedia.matching(states[system].games, games)}
             found = [(p, e) for p, e in found if e.game in wanted]
             names = wanted
         if not found:
@@ -10480,10 +10560,12 @@ def generate_media_tidy(systems, all_systems, games, apply_changes):
         err_console.print(f"[red]{escape(str(exc))}[/red]")
         sys.exit(1)
     total = 0
+    states = {w: genmedia.wheel_state(config, w) for w in wheels} if games else {}
+    _gen_unmatched(states.values(), games)
     for system, folder in genmedia.standin_folders(config, wheels):
         names = None
         if games:
-            names = {g.name for g in genmedia.matching(genmedia.wheel_state(config, system).games, games)}
+            names = {g.name for g in genmedia.matching(states[system].games, games)}
         try:
             found = placeholders.tidy(folder, names) if apply_changes else placeholders.stale(folder, names)
         except OSError as exc:
@@ -10520,6 +10602,7 @@ def generate_media_stages(stage_dir):
     for s in stages:
         table.add_row(escape(s.name), str(len(s.items)),
                       f"put in {escape(s.put_in_at.replace('T', ' '))}" if s.put_in_at
+                      else "empty" if not s.items
                       else "waiting" if len(s.waiting_items) == len(s.items)
                       else f"{len(s.waiting_items)} waiting")
     console.print(table)
@@ -10533,14 +10616,15 @@ def generate_media_stages(stage_dir):
 @click.option("--stage-dir", type=click.Path(file_okay=False), default=None, help=_GEN_STAGE_HELP)
 @click.option("--all", "all_batches", is_flag=True,
               help="Every waiting batch at once. Each place gets the best file of them all: real media "
-                   "over a stand-in, a video over a still, then the newest.")
+                   "over a stand-in, a video over a still, then the newest. What was left out before because its "
+                   "place was filled replaces nothing, even with --overwrite: name its batch for that.")
 @click.option("--overwrite", is_flag=True,
               help="Also replace media the games already have (not with placeholders). The old files are kept, "
                    "and undo puts them back.")
 @click.option("--verbose", "-v", is_flag=True, help="List every file.")
 @click.option("--apply", "apply_changes", is_flag=True, help="Copy the files. Without it, only list them.")
 def generate_media_put_in(batch, systems, games, stage_dir, all_batches, overwrite, verbose, apply_changes):
-    """Copy a staged batch into HyperSpin's media (default: the newest waiting).
+    """Copy a staged batch into HyperSpin's media (default: the newest with something to put in).
 
     Fills only places that are still empty or hold a placeholder; a drawn
     title or placeholder replaces only an older one. Files deleted from the
@@ -10556,12 +10640,22 @@ def generate_media_put_in(batch, systems, games, stage_dir, all_batches, overwri
             sys.exit(2)
         _gen_put_in_all(config, systems, games, stage_dir, verbose, apply_changes, overwrite)
         return
+    root = genmedia.stage_root(config, stage_dir or "")
     try:
-        stage = genmedia.find_stage(genmedia.stage_root(config, stage_dir or ""), batch)
-        plan = genmedia.plan_put_in(config, stage, systems=systems, games=games, overwrite=overwrite)
+        if batch:
+            stage = genmedia.find_stage(root, batch)
+            # A batch partly in gives what still waits; a named wheel or game,
+            # or a batch that is in, goes in again when asked for.
+            waiting = bool(stage.waiting_items) and not games and not systems
+            plan = genmedia.plan_put_in(config, stage, systems=systems, games=games, overwrite=overwrite,
+                                        waiting=waiting)
+        else:
+            stage, plan = genmedia.next_put_in(config, root, systems=systems, games=games, overwrite=overwrite)
     except genmedia.GenMediaError as exc:
         err_console.print(f"[red]{escape(str(exc))}[/red]")
         sys.exit(1)
+    for name in genmedia.unmatched(((i.game, i.title) for i in stage.items), games):
+        err_console.print(f"[yellow]No file for \"{escape(name)}\" in this batch.[/yellow] Check the name.")
     going = [p for p in plan if p.action != "skip"]
     skipped = [p for p in plan if p.action == "skip"]
     console.print(f"{escape(stage.name)}: {len(going)} file(s) to put in, {len(skipped)} left out.")
@@ -10570,10 +10664,10 @@ def generate_media_put_in(batch, systems, games, stage_dir, all_batches, overwri
         note = f" [dim]({escape(p.why)})[/dim]" if p.why else (" [dim](replaces a placeholder)[/dim]"
                                                               if p.action == "replace" else "")
         console.print(f"  {escape(p.item.system)} > {escape(p.item.title)}  →  {escape(str(p.target))}{note}")
-    for p in skipped if verbose or len(skipped) <= 10 else ():
-        console.print(f"  [dim]left out: {escape(p.item.system)} > {escape(p.item.title)}: {escape(p.why)}[/dim]")
-    if not going:
+    _gen_print_left_out(skipped, verbose)
+    if not going and not apply_changes:
         return
+    _gen_print_replaced(going)
     if not apply_changes:
         _gen_print_stills(going, names=not listed)
         _print_dry_run(False, "Nothing was copied.")
@@ -10601,7 +10695,7 @@ def _gen_put_in_all(config, systems, games, stage_dir, verbose, apply_changes, o
     from . import genmedia
 
     root = genmedia.stage_root(config, stage_dir or "")
-    stages = [s for s in genmedia.list_stages(root) if s.items and not s.put_in_at]
+    stages = genmedia.waiting_stages(root)
     if not stages:
         console.print(f"Nothing is waiting to be put in ({escape(str(root))}).")
         return
@@ -10610,27 +10704,33 @@ def _gen_put_in_all(config, systems, games, stage_dir, verbose, apply_changes, o
     except genmedia.GenMediaError as exc:
         err_console.print(f"[red]{escape(str(exc))}[/red]")
         sys.exit(1)
+    for name in genmedia.unmatched(((i.game, i.title) for s in stages for i in s.waiting_items), games):
+        err_console.print(f"[yellow]No file for \"{escape(name)}\" is waiting.[/yellow] Check the name.")
     total = 0
     for stage, plan in plans:
         going = [p for p in plan if p.action != "skip"]
-        better = [p for p in plan if p.action == "skip" and p.why.startswith("the one from ")]
+        better = [p for p in plan if p.better is not None]
+        left = [p for p in plan if p.action == "skip" and p.better is None]
         total += len(going)
         console.print(f"{escape(stage.name)}: {len(going)} to put in, {len(better)} with a better file "
-                      f"elsewhere, {len(plan) - len(going) - len(better)} left out.")
+                      f"elsewhere, {len(left)} left out.")
         for p in plan if verbose else ():
             what = "→ " + escape(str(p.target)) if p.action != "skip" else f"[dim]left out: {escape(p.why)}[/dim]"
             console.print(f"  {escape(p.item.system)} > {escape(p.item.title)}  {what}")
+        if not verbose:
+            _gen_print_left_out(left)
     console.print(f"{total} file(s) to put in from {len(plans)} batch(es).")
-    if not total:
+    if not total and not apply_changes:
         return
     going = [p for _stage, plan in plans for p in plan if p.action != "skip"]
+    _gen_print_replaced(going)
     if not apply_changes:
         _gen_print_stills(going, names=not verbose)
         _print_dry_run(False, "Nothing was copied.")
         return
     try:
         result = genmedia.put_in_many(config, plans, source_dir=root, label=f"generate-media: {len(plans)} batches",
-                                      mark_all=not (systems or games), overwrite=overwrite)
+                                      overwrite=overwrite)
     except (genmedia.GenMediaError, OSError) as exc:
         err_console.print(f"[red]{escape(str(exc))}[/red]")
         sys.exit(1)
@@ -10643,6 +10743,9 @@ def _gen_put_in_all(config, systems, games, stage_dir, verbose, apply_changes, o
     _print_record_error(result)
     if result.manifest_path:
         console.print("[cyan]spindoctor generate-media undo --apply[/cyan] takes them all out again.")
+    left = sum(len(stage.waiting_items) for stage in stages)
+    if result.imported and left:
+        console.print(f"{left} file(s) are still waiting to be put in.")
 
 
 @generate_media_group.command("undo")
@@ -19861,6 +19964,13 @@ def lightgun_group():
     """
 
 
+def _print_unreadable_lightgun(unreadable: dict[str, OSError]) -> None:
+    """Name the systems whose settings a detect or audit couldn't read."""
+    for system, error in unreadable.items():
+        err_console.print(f"[yellow]{escape(system)} wasn't checked: couldn't read its settings "
+                          f"({escape(str(error))}).[/yellow]")
+
+
 @lightgun_group.command("detect")
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Persist detected lightgun systems into spindoctor config.")
@@ -19893,7 +20003,8 @@ def lightgun_detect(apply_changes, verbose):
         for exe in install.demulshooter_candidates:
             console.print(f"  · {exe}")
 
-    wiring = lg.detect_lightgun_wiring(config)
+    unreadable: dict[str, OSError] = {}
+    wiring = lg.detect_lightgun_wiring(config, unreadable)
     pre_wired = list(wiring)
     already_marked = set(config.lightgun_systems())
     new_systems = [s for s in pre_wired if s not in already_marked]
@@ -19907,6 +20018,9 @@ def lightgun_detect(apply_changes, verbose):
     else:
         console.print("\n[dim]No systems found with DemulShooter Pre_Launch_App "
                       "or User Functions gun wiring.[/dim]")
+    _print_unreadable_lightgun(unreadable)
+    if unreadable and apply_changes:
+        _mark_failed()
 
     if new_systems and not apply_changes:
         console.print(f"\n[yellow]DRY RUN[/yellow] — would mark "
@@ -19955,8 +20069,14 @@ def lightgun_audit():
     tbl.add_column("User Functions")
     user_functions = (lg.index_user_functions(Path(config.rocketlauncher_dir))
                       if config.rocketlauncher_dir else None)
+    unreadable: dict[str, OSError] = {}
     for s in systems:
-        status = lg.audit_system_wiring(s, config, user_functions=user_functions)
+        try:
+            status = lg.audit_system_wiring(s, config, user_functions=user_functions)
+        except OSError as e:
+            unreadable[s] = e
+            tbl.add_row(s, "[red]can't read[/red]", "—", "—", "—", "—")
+            continue
         if not status:
             tbl.add_row(s, "[red]missing[/red]", "—", "—", "—", "—")
             continue
@@ -19974,6 +20094,7 @@ def lightgun_audit():
             s, status.ini_path.name, pre, status.target or "—", post, uf,
         )
     console.print(tbl)
+    _print_unreadable_lightgun(unreadable)
 
 
 @lightgun_group.command("configure")
@@ -20027,7 +20148,7 @@ def lightgun_configure(system, target, extra_args, apply_changes, verbose):
     for warning in plan.warnings:
         console.print(f"\n[bold yellow]Warning:[/bold yellow] {escape(warning)}")
 
-    back_up = (plan.replace_pre or plan.replace_post) and config.backup_before_modify
+    back_up = plan.changes_ini and config.backup_before_modify
     if not apply_changes:
         if back_up:
             console.print("  [dim]The INI is backed up first.[/dim]")
@@ -20039,8 +20160,9 @@ def lightgun_configure(system, target, extra_args, apply_changes, verbose):
     written = lg.apply_wire_plan(plan, config)
     config.set_lightgun(system, True)
     save_config(config)
-    console.print(f"\n[green]✓[/green] Wrote DemulShooter hooks to "
-                  f"[cyan]{written}[/cyan] and marked '{system}' as a "
+    console.print(("\n[green]✓[/green] Wrote DemulShooter hooks to " if plan.changes_ini else
+                   "\n[green]✓[/green] The DemulShooter hooks were already in ")
+                  + f"[cyan]{written}[/cyan] and marked '{system}' as a "
                   "lightgun system in spindoctor config.")
     if backup:
         console.print(f"[dim]Backup: {escape(str(backup))}[/dim]")

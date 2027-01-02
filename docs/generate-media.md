@@ -32,8 +32,13 @@ Everything made waits in a staging folder of its own, with a `review.html` to
 look at. `put-in` then copies it into HyperSpin's media, only where a place is
 still empty or holds a placeholder; a drawn title or placeholder replaces only
 an older one. Delete a file from the staging folder to leave it out. With
-`--system` or `--game` only those files go in, and the rest of the batch stays
-waiting (`stages` shows how many). `undo` takes the last batch out again and
+`--system` or `--game` only those files go in (again, if they were in before),
+and the rest of the batch stays waiting (`stages` shows how many). So does a
+file whose place is filled: it is listed with the reason, and goes in once the
+place is free. To put it over what is there, name its batch:
+`put-in BATCH --overwrite`. `put-in --all --overwrite` passes it over, as its
+place may hold a real logo by then. Without a name, `put-in` takes the newest
+batch that has something to put in. `undo` takes the last batch out again and
 brings back what it replaced; so does `media-scan --undo`. A file changed or
 replaced since it was put in is left alone and named
 ([what undo keeps](media-sources.md)).
@@ -55,7 +60,12 @@ After several runs (a re-run of the games that came out badly, a redraw), put
 them all in at once with `put-in --all` (GUI: **Put in all waiting**). Each
 place gets the best file of all the waiting batches: real media over a drawn
 title or placeholder, a video over a still, then the newest. So it doesn't
-matter which batch was made first, and one `undo` takes them all out again.
+matter which batch was made first, and one `undo` takes them all out again. A
+file that loses its place to another batch's better one counts as done.
+
+Names given with `--game` match the game's name or title, with `*`, `?`, and
+`[...]` patterns; a name with square brackets, such as `Elite [BBC]`, also
+matches as it is written. A name that matches nothing is named in the output.
 
 To skip the look first, `--put-in` on `wheel-pictures`, `record`,
 `placeholders`, `menu-video` or `launch-screens` puts the batch in as soon as it is made, the same way (GUI: check
@@ -66,10 +76,19 @@ So each step is its own choice: without `--apply` a run only plans (what, and
 for `record` how long) and changes nothing; `--apply` makes into staging;
 `--apply --put-in` also puts it in. Only missing media is made and filled by
 default. `--overwrite` on `wheel-pictures`, `record`, `menu-video`,
-`launch-screens` or `put-in` also takes games that already have media and replaces it (GUI: check **Replace
-media the games already have**): `wheel-pictures -g "Sega*" --overwrite` draws
+`launch-screens` or `put-in` also takes games that already have media and
+replaces it: `wheel-pictures -g "Sega*" --overwrite` draws
 those games' titles again whatever they have. The old files are kept, and
 `undo` puts them back. Placeholders never replace media, even with it.
+
+In the GUI, **Replace media the games already have** is for putting in: with
+**Apply changes** on, **Put in** and **Put in all waiting** first say how many
+files they replace, and with files from which batches, and ask. HyperSpin's own
+No Video clip is replaced also with it off, so SpinDoctor asks about that one
+either way. Wheel pictures, recordings, and launch screens are
+still made only for games that lack them; use `--overwrite` in a terminal or
+Console for the rest. Only a Main Menu logo or video for the one system you
+picked is made again with it checked.
 
 In the GUI all of this is **6. Put it in**. With **Apply changes** off, its
 buttons read **Show what goes in** and **Show all waiting** and only preview.
@@ -190,7 +209,8 @@ Drawn titles count as missing, so `fetch-media` or an import replaces them with
 a real logo. A run leaves them as they are and says how many it left;
 `--redraw` draws them again in another design (GUI: "Draw again the titles
 SpinDoctor drew before"), and `put-in` then replaces the older drawings. The
-GUI always draws the Main Menu logo again when that is what you design. Two different games
+GUI always draws the Main Menu logo again when that is what you design, and
+never copies a picture with a similar name for it. Two different games
 of one wheel that would draw the same title (two makers' "Electronic Football")
 get what tells their descriptions apart: "Electronic Football - Conic". A
 game's regional copies and revisions keep one title.
@@ -235,7 +255,10 @@ Before it starts:
   pause before the next) and 90 for the run.
 - It refuses while HyperSpin or a game is open, and waits until nobody has
   used the keyboard or mouse for 15 seconds.
-- It starts no new game after `--minutes` (30). `--resume` carries on later.
+- It starts no new game after `--minutes` (30). `--resume` carries on later: it
+  names the wheel and the start of the recording it continues, and leaves out
+  games that have got a video since. Its videos go into the same batch, which
+  waits again for them if it was put in already.
 - It launches no later disk, side or tape of a game whose first part has a
   video or still: it copies that to it
   ([Games on several disks](#games-on-several-disks)).

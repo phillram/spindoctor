@@ -1056,3 +1056,40 @@ def test_emu_path_with_no_match_is_left_as_written(tmp_path):
     candidates = health._resolve_emu_path(r"..\Emulators\Missing\x.exe", rl)
     assert not any(c.exists() for c in candidates)
     assert candidates[1].name == "x.exe"
+
+
+def test_every_command_the_advice_names_exists():
+    """"doctor --fix" was the advice for five findings; it ended with an error."""
+    import ast
+    import re
+
+    import click
+
+    from spindoctor import health
+    from spindoctor.cli import cli
+
+    tree = ast.parse(Path(health.__file__).read_text(encoding="utf-8"))
+    parts = {id(p) for node in ast.walk(tree) if isinstance(node, ast.JoinedStr) for p in node.values}
+    texts = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.JoinedStr):
+            texts.append("".join(p.value if isinstance(p, ast.Constant) else "X" for p in node.values))
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in parts:
+            texts.append(node.value)
+
+    wrong, doctor = [], 0
+    for text in texts:
+        # "spindoctor <command> ..." and "(or <command> ...)".
+        for start, advice in re.findall(r"(\bspindoctor|\(or) ([a-z][^()`,;]*)", text):
+            words, command = advice.split("  then  ")[0].replace('"', " ").split(), cli
+            if start == "(or" and words[0] not in cli.commands:
+                continue            # prose
+            while words and isinstance(command, click.Group) and words[0] in command.commands:
+                command = command.commands[words.pop(0)]
+            options = {o for p in command.params for o in p.opts + p.secondary_opts}
+            used = [w.rstrip(".:") for w in words if re.match(r"--?[a-z]", w)]
+            if command is cli or any(o not in options for o in used):
+                wrong.append(advice)
+            doctor += command.name == "doctor"
+    assert not wrong
+    assert doctor >= 5

@@ -205,7 +205,7 @@ def test_put_in_all_with_overwrite_takes_the_still_out_and_one_undo_puts_it_back
     assert got[(new.name, "Bravo")] == ("replace", "replaces its still Bravo.png (kept for undo)")
     assert got[(old.name, "Bravo")] == ("skip", f"the one from {new.name} goes in")
     result = genmedia.put_in_many(cabinet, plans, source_dir=genmedia.stage_root(cabinet),
-                                  label="generate-media: 2 batches", mark_all=True, overwrite=True)
+                                  label="generate-media: 2 batches", overwrite=True)
     assert result.also_replaced == [_video(cabinet) / "Bravo.png"]
     assert sorted(_files(_video(cabinet))) == ["Alpha.mp4", "Bravo.mp4", "Charlie.mp4"]
     assert genmedia.undo_put_in()[1]["errors"] == []

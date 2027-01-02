@@ -472,7 +472,7 @@ def check_match_cache(config: Config, fix: bool, fixes_applied: list[str]) -> Ch
     return Check(
         name="Match cache", status=Status.WARN,
         detail=f"{stale_total} stale entries across {files_touched} system(s){skipped}",
-        fix="spindoctor doctor --fix",
+        fix="spindoctor doctor --apply",
     )
 
 
@@ -507,7 +507,7 @@ def check_global_emulators(
     return Check(
         name="Global Emulators.ini", status=Status.WARN,
         detail=f"missing: {target}",
-        fix="spindoctor generate-config --global-emulators  (or doctor --fix)",
+        fix="spindoctor generate-config --global-emulators  (or doctor --apply)",
     )
 
 
@@ -1014,7 +1014,7 @@ def check_media_skeletons(
     return Check(
         name="Media folders", status=Status.INFO,
         detail=f"{missing} subfolders not created (cosmetic)",
-        fix="spindoctor doctor --fix",
+        fix="spindoctor doctor --apply",
     )
 
 
@@ -1113,7 +1113,7 @@ def check_wheel_wiring(
             node.children.append(Check(
                 name="HyperSpin settings INI", status=Status.WARN,
                 detail=f'missing — HyperSpin will report "Cannot find {system}.ini" on select',
-                fix=f'spindoctor mainmenu add "{system}" --apply  (or doctor --fix)',
+                fix=f'spindoctor mainmenu add "{system}" --apply  (or doctor --apply)',
             ))
 
         # 2. Default console theme (Media/<System>/Themes/default.zip).
@@ -1138,7 +1138,7 @@ def check_wheel_wiring(
             node.children.append(Check(
                 name="Default theme", status=Status.INFO,
                 detail="no default.zip (untheme'd games show a blank screen)",
-                fix=f'spindoctor theme-fill --system "{system}" --default --apply  (or doctor --fix)',
+                fix=f'spindoctor theme-fill --system "{system}" --default --apply  (or doctor --apply)',
             ))
 
         # 3. RocketLauncher emulator mapping — skip synthetic/PCLauncher wheels.
@@ -1232,7 +1232,7 @@ def check_pc_launchability(config: Config) -> Check:
     ``pc-rename``: a Steam or web address and a relative path count too.
 
     Diagnosis only: the fixes (`add-pc-system` / `pc-rename`) rewrite RL config
-    and per-game INIs, which is too broad to fold into a blanket ``doctor --fix``
+    and per-game INIs, which is too broad to fold into a blanket ``doctor --apply``
     — each finding names the exact command instead.
     """
     if not config.hyperspin_dir or not Path(config.hyperspin_dir).is_dir():

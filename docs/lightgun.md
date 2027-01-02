@@ -32,7 +32,8 @@ The system must already have RocketLauncher settings:
 
 Each key holds one command, so a command already there, DemulShooter's or
 another program's, is replaced. The preview names it. `--apply` copies the INI
-to a `.bak` first while `backup_before_modify` is on, and
+to a `.bak` before every change while `backup_before_modify` is on, also when
+it only adds lines, and
 `spindoctor backup sidecar restore` puts it back. A program you still need has
 to start some other way, such as from a User Functions file.
 
@@ -66,6 +67,9 @@ for every target except `dolphin5`. For those, use RocketLauncher's own
 per-game DemulShooter support.
 
 ## Auditing and reverting
+
+Detect and audit name a system whose settings they can't read and check the
+rest; `detect --apply` then exits with 1.
 
 Audit recognizes direct `Run`/`RunWait` startup in applicable RocketLauncher
 User Functions: system, game and emulator files, including `Games.ini` emulator

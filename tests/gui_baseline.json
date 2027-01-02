@@ -1414,7 +1414,7 @@
     "commands": [
      {
       "exit": 0,
-      "run": "spindoctor generate-media record --resume --yes --apply"
+      "run": "spindoctor generate-media record --resume --apply"
      }
     ],
     "outcome": "command"

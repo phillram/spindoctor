@@ -2,11 +2,15 @@
 from __future__ import annotations
 from spindoctor import lightgun
 
+import os
 from pathlib import Path
 
 import pytest
+from click import unstyle
+from click.testing import CliRunner
 
-from spindoctor.config import Config
+from spindoctor.cli import cli
+from spindoctor.config import Config, load_config, save_config
 from spindoctor.lightgun import (
     DEFAULT_DEMULSHOOTER_ARGS,
     LightgunInstall,
@@ -421,8 +425,10 @@ def test_apply_wire_plan_writes_keys_idempotently(tmp_path):
     assert "Pre_Launch_App=" in body
     assert "Post_Launch_App=" in body
     assert "-target=model2" in body
-    # Re-running should be idempotent (no duplicate keys).
+    # Re-running should be idempotent (no duplicate keys), and leave the file alone.
+    os.utime(written, (1_000_000_000, 1_000_000_000))
     apply_wire_plan(plan, cfg)
+    assert written.stat().st_mtime == 1_000_000_000
     body2 = written.read_text(encoding="utf-8")
     assert body2.count("Pre_Launch_App=") == 1
     assert body2.count("Post_Launch_App=") == 1
@@ -507,3 +513,35 @@ def test_lightgun_insert_into_empty_section_preserves_line_endings(eol, body):
     before = body.format(eol=eol)
     expected = before.replace(f"[Settings]{eol}", f"[Settings]{eol}Pre_Launch_App=new{eol}")
     assert lightgun._upsert_ini_key(before, "Settings", "Pre_Launch_App", "new") == expected
+
+
+@pytest.mark.parametrize("eol", ["\n", "\r\n"])
+def test_lightgun_insert_keeps_the_blank_line_before_the_next_section(eol):
+    before = eol.join(["[ROMS]", "Default_Emulator=Emu", "", "[Emu]", "Keep=1", ""])
+    after = eol.join(["[ROMS]", "Default_Emulator=Emu", "Pre_Launch_App=new", "", "[Emu]", "Keep=1", ""])
+    assert _upsert_ini_key(before, "ROMS", "Pre_Launch_App", "new") == after
+
+
+@pytest.mark.parametrize("header", ["  [ROMS]", "[ROMS] ; added by hand", "\t[roms]\t;x"])
+def test_lightgun_insert_finds_an_indented_or_commented_section(header):
+    before = f"{header}\r\nDefault_Emulator=Emu\r\n"
+    assert _upsert_ini_key(before, "ROMS", "Pre_Launch_App", "new") == before + "Pre_Launch_App=new\r\n"
+
+
+def test_one_unreadable_settings_file_does_not_stop_detect_or_audit(tmp_path, config_home):
+    """Both ended with the bare error and told nothing about the other systems."""
+    rl = tmp_path / "rl"
+    hook = '[ROMS]\nPre_Launch_App="C:\\\\DemulShooter.exe" -target=model2\n'
+    _touch(rl / "Settings" / "Sega Model 2" / "Emulators.ini", hook)
+    (rl / "Settings" / "Broken Guns" / "Emulators.ini").mkdir(parents=True)     # no file to read
+    cfg = Config(rocketlauncher_dir=str(rl))
+    cfg.set_lightgun("Broken Guns", True)
+    save_config(cfg)
+
+    for args, code in ((["detect"], 0), (["detect", "--apply"], 1), (["audit"], 0)):
+        result = CliRunner(env={"COLUMNS": "200"}).invoke(cli, ["lightgun", *args])
+        out = " ".join(unstyle(result.output).split())
+        assert result.exit_code == code, out
+        assert "Broken Guns wasn't checked: couldn't read its settings" in out
+        assert "Sega Model 2" in out
+    assert load_config().lightgun_systems() == ["Broken Guns", "Sega Model 2"]

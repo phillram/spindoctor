@@ -222,6 +222,25 @@ def test_only_gaps_are_planned_and_patterns_narrow_them(cabinet):
     assert [j.game.name for j in jobs] == ["Charlie"]
 
 
+def test_names_with_brackets_match_as_written_and_as_patterns(cabinet):
+    _wheel(cabinet, "Hacks", [("Pixel Rally [T+Eng]", ""), ("Pixel Rally", ""), ("Boat 1", ""), ("Boat 2", "")])
+
+    def found(*patterns):
+        return [g.name for g in genmedia.matching(_state(cabinet, "Hacks").games, patterns)]
+
+    assert found("pixel rally [t+eng]") == ["Pixel Rally [T+Eng]"]
+    assert found("Pixel*[T+Eng]") == ["Pixel Rally [T+Eng]"]
+    assert found("Boat [12]") == ["Boat 1", "Boat 2"] and found("Boat ?") == ["Boat 1", "Boat 2"]
+    stage = _stage(cabinet)
+    for game in ("Pixel Rally [T+Eng]", "Pixel Rally"):
+        stage.add(stage.new_item("Hacks", game, game, "wheel", "copied", game, ".png"), data=b"logo")
+    stage.finish()
+    plan = genmedia.plan_put_in(cabinet, stage, games=["Pixel Rally [T+Eng]"])
+    assert [p.item.game for p in plan] == ["Pixel Rally [T+Eng]"]
+    genmedia.put_in(cabinet, stage, plan)
+    assert [f.game for f in genmedia.find_put_in_files(["Hacks"], ["Pixel Rally [T+Eng]"])] == ["Pixel Rally [T+Eng]"]
+
+
 def test_pictures_already_on_the_pc_are_found(cabinet):
     nes = cabinet.media_dir / "NES" / "Images" / "Wheel"
     _png(nes / "Bravo (USA).png")       # saved under another name, belongs to no game
@@ -380,6 +399,23 @@ def test_a_file_deleted_from_the_stage_is_left_out(cabinet):
     assert [p.action for p in plan] == ["new", "skip", "new"]
 
 
+def test_a_file_deleted_from_the_stage_no_longer_waits(cabinet):
+    """Deleting what was left out, as the docs say, left "1 waiting" for good."""
+    titles = _batch(cabinet, "titles", "2026-11-22T10:00:00",
+                    [(game, "wheel", "drawn", ".png", PNG) for game in ("Alpha", "Charlie")])
+    other = _batch(cabinet, "other", "2026-11-22T11:00:00", [("Alpha", "wheel", "drawn", ".png", PNG)])
+    _run("put-in", titles.name, "--apply")              # Alpha has a picture: left out
+    for stage in (titles, other):
+        (stage.folder / "Media" / "NES" / "Images" / "Wheel" / "Alpha.png").unlink()
+    _run("put-in", titles.name)
+    assert "1 waiting" in _run("stages").output         # a preview changes nothing
+    assert "0 file(s) put in" in _run("put-in", titles.name, "--apply").output
+    assert genmedia.Stage.load(titles.folder).put_in_at
+    assert "0 file(s) put in" in _run("put-in", "--all", "--apply").output
+    assert "empty" in _run("stages").output
+    assert "Nothing is waiting" in _run("put-in", "--all").output
+
+
 def test_put_in_can_be_narrowed(cabinet):
     stage = _draw(cabinet)
     assert genmedia.plan_put_in(cabinet, stage, systems=["MAME"]) == []
@@ -466,10 +502,11 @@ def test_put_in_all_gives_each_place_the_best_file_and_one_undo(cabinet):
     assert got[("a", "Charlie", "wheel")][0] == "skip"
     assert got[("c", "Bravo", "still")] == ("skip", "it has a still picture now")
     root = genmedia.stage_root(cabinet)
-    result = genmedia.put_in_many(cabinet, plans, source_dir=root, label="generate-media: 4 batches", mark_all=True)
+    result = genmedia.put_in_many(cabinet, plans, source_dir=root, label="generate-media: 4 batches")
     video = cabinet.media_dir / "NES" / "Video" / "Charlie.mp4"
     assert len(result.imported) == 2 and video.read_bytes() == b"better clip"
-    assert all(genmedia.Stage.load(s.folder).put_in_at for s in (a, b, c, d))
+    assert all(genmedia.Stage.load(s.folder).put_in_at for s in (a, b, d))
+    assert [i.game for i in genmedia.Stage.load(c.folder).waiting_items] == ["Bravo"]   # its still was left out
     manifest, summary = genmedia.undo_put_in()
     assert summary["errors"] == [] and not video.exists()
     assert not any(genmedia.Stage.load(s.folder).put_in_at for s in (a, b, c, d))
@@ -487,6 +524,156 @@ def test_put_in_all_command(cabinet):
     assert "Nothing is waiting" in _run("put-in", "--all").output
     assert "1 file(s) undone" in _run("undo", "--apply").output
     assert "waiting" in _run("stages").output
+
+
+def test_files_left_out_keep_waiting_and_say_why(cabinet, tmp_path):
+    """"Put in all waiting" marked every batch put in: HyperSpin's own clip,
+    and videos for a folder that wasn't there, were never offered again."""
+    clip = _stage(cabinet, "No Video clip")
+    genmedia.make_frontend_clip(clip, tools=FakeTools())
+    clip.finish()
+    mixed = _batch(cabinet, "mixed", "2026-11-22T10:00:00", [
+        ("Charlie", "wheel", "drawn", ".png", b"drawn"), ("Charlie", "video", "recorded", ".mp4", b"a clip")])
+    ini = Path(cabinet.hyperspin_dir) / "Settings" / "NES.ini"
+    there = ini.read_text(encoding="utf-8")
+    ini.write_text(f"[video defaults]\npath={tmp_path / 'unplugged'}\n", encoding="utf-8")
+    out = _run("put-in", "--all", "--apply").output
+    assert "1 file(s) put in" in out and "2 file(s) are still waiting" in out
+    assert "No Video clip is put in by itself" in out and "unplugged" in out.replace("\n", "")
+    assert not genmedia.Stage.load(clip.folder).put_in_at
+    assert [i.media for i in genmedia.Stage.load(mixed.folder).waiting_items] == ["video"]
+    ini.write_text(there, encoding="utf-8")
+    again = _run("put-in", mixed.name, "--apply").output
+    assert "1 file(s) to put in, 0 left out" in again       # not the picture that is in already
+    assert genmedia.Stage.load(mixed.folder).put_in_at
+
+
+def test_what_was_left_out_replaces_nothing_until_its_batch_is_named(cabinet, monkeypatch):
+    """Titles drawn for games that had got real logos by the time the batch
+    went in were left out and kept waiting: weeks later "Put in all waiting"
+    with Replace media put them over those logos."""
+    logo = cabinet.media_dir / "NES" / "Images" / "Wheel" / "Alpha.png"
+    real = logo.read_bytes()
+    root = genmedia.stage_root(cabinet)
+    titles = _batch(cabinet, "titles", "2026-11-20T10:00:00",
+                    [(game, "wheel", "drawn", ".png", PNG + b"drawn") for game in ("Alpha", "Charlie")])
+    only = _batch(cabinet, "only Alpha", "2026-11-20T11:00:00", [("Alpha", "wheel", "drawn", ".png", PNG + b"drawn")])
+    assert set(genmedia.replaced_by_put_in(cabinet, root)) == {only.name}      # never tried: it counts
+    assert "1 file(s) put in" in _run("put-in", titles.name, "--apply").output
+    assert "0 file(s) put in" in _run("put-in", only.name, "--apply").output
+
+    scans, look = [], genmedia.wheel_state
+    monkeypatch.setattr(genmedia, "wheel_state", lambda config, system: scans.append(system) or look(config, system))
+    assert genmedia.replaced_by_put_in(cabinet, root) == {}
+    scans.clear()
+    clip = _batch(cabinet, "clip", "2026-12-20T10:00:00", [("Alpha", "video", "recorded", ".mp4", MP4)])
+    _batch(cabinet, "still", "2026-12-20T11:00:00", [("Charlie", "still", "recorded", ".png", PNG)])
+    assert genmedia.replaced_by_put_in(cabinet, root) == {
+        clip.name: [cabinet.media_dir / "NES" / "Video" / "Alpha.mp4"]}
+    assert scans == ["NES"]                                                     # once, for both batches
+    assert genmedia.replaced_by_put_in(cabinet, root, clip.name, overwrite=False) == {} and scans == ["NES"]
+    out = _run("put-in", "--all", "--overwrite", "--apply").output
+    assert "2 file(s) put in" in out and "put in this batch by itself" in " ".join(out.split())
+    assert logo.read_bytes() == real
+
+    logo.rename(logo.with_suffix(".bak"))
+    for replace in ((), ("--overwrite",)):      # its place is free
+        assert "1 file(s) to put in from 2 batch(es)" in _run("put-in", "--all", *replace).output
+    logo.with_suffix(".bak").rename(logo)
+    assert genmedia.replaced_by_put_in(cabinet, root, titles.name) == {titles.name: [logo]}
+    assert "1 file(s) put in" in _run("put-in", titles.name, "--overwrite", "--apply").output
+    assert logo.read_bytes() == PNG + b"drawn"
+    assert genmedia.Stage.load(titles.folder).put_in_at
+    # Undone, the real logo is back, and stays until the batch is named again.
+    assert _run("undo", "--apply").exit_code == 0 and logo.read_bytes() == real
+    _run("put-in", "--all", "--overwrite", "--apply")
+    assert logo.read_bytes() == real
+    assert "1 file(s) put in" in _run("put-in", titles.name, "--overwrite", "--apply").output
+    assert logo.read_bytes() == PNG + b"drawn"
+    # Made again, it is asked for anew.
+    again = genmedia.Stage.load(only.folder)
+    again.add(again.items[0], data=PNG + b"drawn again")
+    again.save()
+    assert not genmedia.Stage.load(only.folder).left_out
+
+
+def test_undo_of_one_game_put_in_again_leaves_the_rest_of_its_batch_in(cabinet):
+    batch = _batch(cabinet, "clips", "2026-11-20T10:00:00",
+                   [(game, "video", "recorded", ".mp4", MP4) for game in ("Charlie", "Delta")])
+    assert "2 file(s) put in" in _run("put-in", batch.name, "--apply").output
+    (cabinet.media_dir / "NES" / "Video" / "Charlie.mp4").unlink()
+    assert "1 file(s) put in" in _run("put-in", batch.name, "--game", "Charlie", "--apply").output
+    assert _run("undo", "--apply").exit_code == 0
+    assert [item.game for item in genmedia.Stage.load(batch.folder).waiting_items] == ["Charlie"]
+
+
+def test_put_in_without_a_name_takes_the_newest_batch_that_has_something(cabinet):
+    """It went on offering the newest batch when all it had left was left out."""
+    clip = _batch(cabinet, "clip", "2026-11-20T10:00:00", [("Charlie", "video", "recorded", ".mp4", MP4)])
+    titles = _batch(cabinet, "titles", "2026-11-21T10:00:00",
+                    [(game, "wheel", "drawn", ".png", PNG) for game in ("Alpha", "Charlie")])
+    clip.folder.rename(clip.folder.with_name("2026-11-20_100000 clip"))
+    titles.folder.rename(titles.folder.with_name("2026-11-21_100000 titles"))
+    assert "titles: 1 file(s) to put in, 1 left out" in _run("put-in", "--apply").output
+    assert "clip: 1 file(s) to put in, 0 left out" in _run("put-in", "--apply").output
+    assert (cabinet.media_dir / "NES" / "Video" / "Charlie.mp4").is_file()
+    assert "titles: 0 file(s) to put in, 1 left out" in _run("put-in", "--apply").output    # says what is left
+    # Nobody named the batch, so Replace doesn't count for what it left out.
+    logo = cabinet.media_dir / "NES" / "Images" / "Wheel" / "Alpha.png"
+    real = logo.read_bytes()
+    _run("put-in", "--overwrite", "--apply")
+    assert logo.read_bytes() == real
+
+
+def test_wheels_that_share_a_video_folder_mark_the_file_that_went_in(cabinet, tmp_path):
+    """The last wheel's file was marked put in, and the one that was waited on."""
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    for system in ("NES", "MAME"):
+        _file(Path(cabinet.hyperspin_dir) / "Settings" / f"{system}.ini",
+              f"[filters]\nwheels_only=false\n[video defaults]\npath={shared}\n".encode())
+    _wheel(cabinet, "MAME", [("Charlie", "")])
+    stage = _stage(cabinet, "recordings")
+    for system in ("NES", "MAME"):
+        stage.add(stage.new_item(system, "Charlie", "Charlie", "video", "recorded", "Charlie", ".mp4"),
+                  data=MP4 + system.encode())
+    stage.finish()
+    _run("put-in", stage.name, "--apply")
+    assert (shared / "Charlie.mp4").read_bytes() == MP4 + b"NES"
+    assert [i.system for i in genmedia.Stage.load(stage.folder).waiting_items] == ["MAME"]
+
+
+def test_what_put_in_would_replace_is_the_users_own_media(cabinet):
+    """A count that misses a logo or a still replaces it unasked."""
+    root, nes = genmedia.stage_root(cabinet), cabinet.media_dir / "NES"
+    mixed = _batch(cabinet, "mixed", "2026-11-22T10:00:00", [
+        ("Alpha", "wheel", "copied", ".png", PNG), ("Bravo", "video", "recorded", ".mp4", MP4),
+        ("Charlie", "wheel", "copied", ".png", PNG)])
+    logo, still = nes / "Images" / "Wheel" / "Alpha.png", nes / "Video" / "Bravo.png"
+    assert genmedia.replaced_by_put_in(cabinet, root, mixed.name) == {mixed.name: [logo, still]}
+    assert genmedia.replaced_by_put_in(cabinet, root, mixed.name, overwrite=False) == {}
+    _run("put-in", mixed.name, "-g", "Alpha", "--overwrite", "--apply")
+    assert genmedia.replaced_by_put_in(cabinet, root, mixed.name) == {mixed.name: [still]}    # Alpha's is in
+    _run("put-in", mixed.name, "--overwrite", "--apply")
+    assert genmedia.replaced_by_put_in(cabinet, root) == {}
+
+
+def test_a_batch_added_to_after_its_put_in_waits_again(cabinet):
+    """Carry on last recording adds to the stopped run's batch: once that was
+    put in, the new videos never showed as waiting."""
+    stage = _batch(cabinet, "recordings", "2026-11-22T10:00:00", [
+        ("Charlie", "video", "recorded", ".mp4", b"first"), ("Delta", "video", "recorded", ".mp4", b"short take")])
+    genmedia.put_in(cabinet, stage, genmedia.plan_put_in(cabinet, stage))
+    assert genmedia.Stage.load(stage.folder).put_in_at
+    stage = genmedia.Stage.load(stage.folder)
+    for game, data in (("Bravo", b"second"), ("Delta", b"whole take")):     # Delta once more
+        stage.add(stage.new_item("NES", game, game, "video", "recorded", game, ".mp4"), data=data)
+    stage.finish()
+    assert sorted(i.game for i in genmedia.Stage.load(stage.folder).waiting_items) == ["Bravo", "Delta"]
+    assert "2 waiting" in _run("stages").output
+    # Undoing the first put-in makes what it took wait again, too.
+    assert genmedia.undo_put_in()[1]["errors"] == []
+    assert sorted(i.game for i in genmedia.Stage.load(stage.folder).waiting_items) == ["Bravo", "Charlie", "Delta"]
 
 
 def test_a_file_that_couldnt_be_put_in_waits_for_another_try(cabinet, monkeypatch):
@@ -672,6 +859,8 @@ def test_the_frontend_clip_is_replaced_and_undone(cabinet):
     stage.finish()
     plan = genmedia.plan_put_in(cabinet, stage)
     assert [(p.target, p.action) for p in plan] == [(old, "replace")]
+    root = genmedia.stage_root(cabinet)     # asked about, as it is replaced without --overwrite, too
+    assert genmedia.replaced_by_put_in(cabinet, root, stage.name, overwrite=False) == {stage.name: [old]}
     genmedia.put_in(cabinet, stage, plan)
     assert old.read_bytes().startswith(MP4 + b"clip of")
     assert not placeholders.is_placeholder(old)  # HyperSpin's own file, not a game's
@@ -706,6 +895,22 @@ def test_list_command(cabinet, tmp_path):
     assert data[0]["wheels_only"] and {g["name"]: g["hidden"] for g in data[0]["games"]} == {
         "Foxtrot": True, "Golf": False}
     assert _run("list").exit_code == 1 and _run("list", "-s", "Nowhere").exit_code == 1
+
+
+def test_a_game_name_that_matches_nothing_is_named(cabinet, monkeypatch):
+    """A mistyped name, or one left over from another wheel, said "0 to make",
+    as if nothing were missing."""
+    monkeypatch.setattr(clips, "find_tools", lambda _cfg: FakeTools())
+    for command in ("list", "wheel-pictures", "placeholders", "menu-video", "remove", "tidy"):
+        out = _run(command, "-s", "NES", "-g", "Charly [x]", "-g", "Charlie").output
+        assert 'No game matching "Charly [x]" on NES' in out.replace("\n", " "), command
+        assert '"Charlie"' not in out, command
+    _batch(cabinet, "titles", "2026-11-22T10:00:00", [("Charlie", "wheel", "drawn", ".png", b"drawn")])
+    for which in ((), ("--all",)):
+        out = _run("put-in", *which, "-g", "Charly", "-g", "Charlie").output
+        assert 'No file for "Charly"' in out and '"Charlie"' not in out
+    out = CliRunner().invoke(cli, ["generate-media", "list", "-s", "NES", "-g", "Charly", "--json"]).stdout
+    assert json.loads(out[out.index("["):])[0]["games"] == []      # older click mixes stderr in
 
 
 def test_wheel_pictures_take_the_new_styles_and_font_names(cabinet):
@@ -963,3 +1168,22 @@ def test_putting_in_one_game_leaves_the_rest_of_the_batch_waiting(cabinet):
     assert there() == ["Charlie", "Delta"]
     assert genmedia.Stage.load(stage.folder).put_in_at
     assert "Nothing is waiting" in _run("put-in", "--all").output
+
+
+@pytest.mark.parametrize("named", [("-s", "NES"), ("-g", "Charlie")])
+def test_a_named_wheel_or_game_goes_in_again(cabinet, named):
+    """While another wheel of the batch waited, a wheel's pictures deleted by
+    mistake couldn't be put in again."""
+    stage = _stage(cabinet, "titles")
+    for system, game in (("NES", "Charlie"), ("Hidden", "Foxtrot")):
+        stage.add(stage.new_item(system, game, game, "wheel", "copied", game, ".png"), data=PNG)
+    stage.finish()
+    picture = cabinet.media_dir / "NES" / "Images" / "Wheel" / "Charlie.png"
+    _run("put-in", stage.name, "-s", "NES", "--apply")
+    picture.unlink()
+    assert "1 file(s) put in" in _run("put-in", stage.name, *named, "--apply").output and picture.is_file()
+    _run("put-in", stage.name, "--apply")
+    picture.unlink()
+    _run("put-in", stage.name, *named, "--apply")
+    assert "1 file(s) undone" in _run("undo", "--apply").output
+    assert [i.game for i in genmedia.Stage.load(stage.folder).waiting_items] == ["Charlie"]     # not Foxtrot

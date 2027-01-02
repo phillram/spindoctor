@@ -127,6 +127,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **`update-db --all --remove-orphans` no longer empties merged wheels and the Toolkit.** They have no ROM folder, so every game was removed. `fetch-meta --all` and `fetch-media --all` leave these wheels out too, and no longer look up their games a second time.
 - **With All systems on, Restore DB backup and Save override name the one system they act on.**
 - **Mistyped passwords and keys stay hidden.** `config set screenscraper_pass=…`, other capitals, shortened options, and values with spaces showed the password in Output, History, and saved logs.
+- **Putting media in counts only the files that really went in.** A batch counted as put in even when some of its files were left out, so those were forgotten. They now keep waiting, with the reason. One left out because the game already had media replaces it only when you put in its own batch with Replace media on.
+- **Videos added to a batch that was already put in wait to be put in.** Carry on last recording added them to a batch marked as done, so they never reached the wheel.
+- **Put in acts on the batch you previewed.** After a preview the list jumped back to the newest batch.
+- **`put-in` without a batch name takes the newest batch that has something to put in.** It stopped at the newest one even when nothing of it could go in.
+- **Replace media the games already have only affects putting in, and asks first.** It also drew titles over real logos and recorded games that had a video. Put in now says how many files it replaces, and with which batches. It asks about HyperSpin's own No Video clip, too.
+- **Carry on last recording says which recording it continues.** It named only a folder, and recorded games that had got a video since. Those are now left out.
+- **Designing a Main Menu logo draws your design.** It could copy an old picture with a similar name instead.
+- **A game name that matches nothing is named.** A mistyped or left-over name looked as if nothing was missing. Names with square brackets now match as written, too.
+- **Stop always closes the game and puts play statistics back.** Pressing Record games or Launch games during a run, or starting the run in Console, made Stop end it at once.
+- **Quote marks typed in Console never end up in your data.** `--set genre="Fighting"` saved the quotes on Windows. Curly quotes and paths that end in a backslash work too, and a password with a space is hidden whole.
+- **Console refuses a half-removed placeholder.** `mainmenu add MAME> --apply` added a wheel called "MAME>".
+- **Console asks before a command deletes for good.** A preset could delete ROMs, favorites, or play statistics at one click. It now says what is deleted, and also asks before downloaded media replaces yours.
+- **A light gun target no longer follows you to another system.** Target and Extra args stayed filled in, and were written to the next system.
+- **`lightgun configure` backs up the settings file before every change.** It did so only when it replaced a command. It also keeps the blank line before the next section, and finds an indented or commented `[ROMS]`. In the window, it asks before it replaces another program's command.
+- **One unreadable settings file no longer stops light gun Detect or Audit.** It is named, and the rest is checked.
+- **Run health check repairs only after you say yes.** With Apply changes on, it wrote settings files, folders, and themes without asking.
+- **Find misplaced ROMs and Find orphan media say that they only report.** They told you to turn on Apply changes, which did nothing.
+- **A scan that skipped a wheel no longer ends with "Clean".** It says how many wheels it didn't check.
+- **The health check's advice names a command that exists.** It said `doctor --fix`; it is `doctor --apply`.
+- **An audit report name without a folder is saved in your output folder.** It went to whatever folder SpinDoctor was started from.
 - **`update-db --all --remove-orphans` no longer empties the Main Menu.** It took the Main Menu for a game list, and as wheels have no ROM files it removed every entry. `--all` now leaves the Main Menu out, and `--system "Main Menu"` is refused. If it happened to you, restore the `.bak` file beside `Main Menu.xml`.
 - **`migrate --undo` keeps a copy that may be the only one.** Undoing a `--keep-source` migration deleted the copy without looking at the originals, even after they had been deleted by hand. It now keeps the copy, says why and ends with an error when an original is gone, or when the copy has files that the original lacks or that differ.
 - **`self-doctor --fix` deletes only SpinDoctor's own leftover temp files.** It deleted every `.tmp` file older than five minutes in the folders it checked and, with no scratch folder set, in the folder it was run from. With no HyperSpin folder set, it also took old `.part` files from a `Media` folder there.
