@@ -744,7 +744,8 @@ def _format_secret_hint(value: str, key: str = "") -> str:
 # `backup.ALL_COMPONENTS` and the `--include` choices in
 # `spindoctor backup create`. Kept here as a static tuple so the GUI
 # module stays import-light (it doesn't pull `spindoctor.backup` until
-# the user actually runs a command).
+# the user actually runs a command). HyperSpin itself (`hyperspin-app`) has no
+# checkbox: it goes with all of them.
 _BACKUP_COMPONENTS: tuple[tuple[str, str], ...] = (
     ("roms",            "ROM / game files"),
     ("databases",       "HyperSpin database XMLs"),
@@ -3961,11 +3962,11 @@ class _SpinDoctorGUI:
         self.root.after(30, poll)
 
     @staticmethod
-    def _cli_json(args):
+    def _cli_json(args, timeout: Optional[float] = 30):
         argv = resolve_cli_command("spindoctor") + args
         proc = subprocess.run(
             argv, check=True, capture_output=True, text=True,
-            timeout=30, creationflags=_CREATE_NO_WINDOW,
+            timeout=timeout, creationflags=_CREATE_NO_WINDOW,
         )
         return json.loads(proc.stdout or "[]")
 
@@ -7143,6 +7144,7 @@ class _SpinDoctorGUI:
             return
         target_path = Path(target)
         if not target_path.exists():
+            self._show_scanned_backups([])
             self._flash_validation(
                 f"Backup target folder does not exist: {target_path}"
             )
@@ -7163,6 +7165,7 @@ class _SpinDoctorGUI:
         def failed(exc):
             if not finish():
                 return
+            self._show_scanned_backups([])
             if isinstance(exc, json.JSONDecodeError):
                 message = (
                     f"`spindoctor backup list --json` produced unparseable "
@@ -7178,24 +7181,50 @@ class _SpinDoctorGUI:
         def done(entries):
             if not finish():
                 return
-            folders = sorted(
-                (e["path"] for e in entries if isinstance(e, dict) and "path" in e),
-                reverse=True,
-            )
-            if not folders:
+            backups = [e for e in entries if isinstance(e, dict) and "path" in e]
+            self._show_scanned_backups(backups)
+            if not backups:
                 self._flash_validation(
                     f"No SpinDoctor backups in {target_path}."
                 )
                 return
-            self._backup_restore_combo["values"] = folders
-            if not self._backup_restore_path_var.get():
-                self._backup_restore_path_var.set(folders[0])
-            self._set_status(f"Found {len(folders)} backup(s) in {target_path.name}.")
+            bad = sum(e.get("status", "complete") not in ("complete", "unchecked") for e in backups)
+            self._set_status(
+                f"Found {len(backups)} backup(s) in {target_path.name}"
+                + (f", {bad} of them not complete." if bad else ".")
+            )
 
         self._run_background(
             lambda: self._cli_json(["backup", "list", "--target", str(target_path), "--json"]),
             done, failed,
         )
+
+    def _show_scanned_backups(self, backups: list) -> None:
+        """Fill the restore list, newest first, and pick from it unless the
+        backup that is picked is in it. One that isn't complete says so."""
+        shown: dict[str, str] = {}
+        complete: list[str] = []
+        unchecked: list[str] = []
+        for entry in reversed(backups):
+            status = entry.get("status", "complete")
+            label = entry["path"] if status == "complete" else f"{entry['path']}  ({status})"
+            shown[label] = entry["path"]
+            if status == "complete":
+                complete.append(label)
+            elif status == "unchecked":
+                unchecked.append(label)
+        picked = self._picked_backup()
+        self._backup_scanned = shown
+        self._backup_restore_combo["values"] = list(shown)
+        # Browse… gives a path with other slashes than the list has.
+        same = [label for label, path in shown.items() if picked and os.path.normcase(
+            os.path.normpath(path)) == os.path.normcase(os.path.normpath(picked))]
+        self._backup_restore_path_var.set((same or complete or unchecked or list(shown) or [""])[0])
+
+    def _picked_backup(self) -> str:
+        """The folder of the backup in the restore box, without its status."""
+        text = self._backup_restore_path_var.get().strip()
+        return getattr(self, "_backup_scanned", {}).get(text, text)
 
     def _preset_config_snapshot(self) -> None:
         """Check settings + databases only; uncheck everything else.
@@ -7272,7 +7301,7 @@ class _SpinDoctorGUI:
         self._run_cli("spindoctor", ["backup", "list", "--target", target])
 
     def _run_backup_info(self) -> None:
-        backup_path = self._backup_restore_path_var.get().strip()
+        backup_path = self._picked_backup()
         if not backup_path:
             self._flash_validation(
                 "Pick a backup folder first (one that was produced by "
@@ -7289,7 +7318,7 @@ class _SpinDoctorGUI:
         config required. Pure read-only command, so no confirmation
         and no Apply check.
         """
-        backup_path = self._backup_restore_path_var.get().strip()
+        backup_path = self._picked_backup()
         if not backup_path:
             self._flash_validation(
                 "Pick a backup folder first — diff compares its "
@@ -7299,7 +7328,7 @@ class _SpinDoctorGUI:
         self._run_cli("spindoctor", ["diff", backup_path])
 
     def _run_backup_restore(self) -> None:
-        backup_path = self._backup_restore_path_var.get().strip()
+        backup_path = self._picked_backup()
         if not backup_path:
             self._flash_validation(
                 "Pick the backup folder you want to restore from."
@@ -7309,14 +7338,6 @@ class _SpinDoctorGUI:
         if include == "":
             self._flash_validation("Check at least one component to restore.")
             return
-        if self._global_apply_var.get():
-            if not self.messagebox.askyesno(
-                "Restore backup?",
-                f"This will restore files from:\n{backup_path}\n\n"
-                "Existing files on disk may be overwritten. "
-                "This cannot be undone.\n\nContinue?",
-            ):
-                return
         args = ["backup", "restore", "--backup", backup_path]
         if include is not None:
             args += ["--include", include]
@@ -7324,11 +7345,72 @@ class _SpinDoctorGUI:
             args.append("--use-current-paths")
         if self._backup_overwrite_var.get():
             args.append("--overwrite")
-        if self._global_apply_var.get():
-            args.append("--apply")
         if self._global_verbose_var.get():
             args.append("--verbose")
-        self._run_cli("spindoctor", args)
+        if not self._global_apply_var.get():
+            self._run_cli("spindoctor", args)
+            return
+        if self._refused_as_busy() or getattr(self, "_backup_restore_checking", False):
+            return
+        self._backup_restore_checking = True
+        self._set_status("Checking what this restore would change. A large library takes a while.")
+
+        def failed(_exc):
+            self._backup_restore_checking = False
+            # The preview fails the same way, and says why.
+            self._run_cli("spindoctor", args)
+
+        def done(plan):
+            self._backup_restore_checking = False
+            self._set_status("Ready.")
+            if not isinstance(plan, dict) or not plan.get("parts"):
+                self._run_cli("spindoctor", args)
+                return
+            if plan["shortage"]:
+                self.messagebox.showerror("Not enough room", plan["shortage"])
+                return
+            if plan["in_the_way"]:
+                self.messagebox.showerror(
+                    "Folders are in the way",
+                    "These already exist:\n" + "\n".join(plan["in_the_way"])
+                    + "\n\nTo replace the files in them, check \"Overwrite existing folders at the "
+                    "destination\" and restore again.",
+                )
+                return
+            if self.messagebox.askyesno("Restore backup?", self._restore_question(plan)):
+                self._run_cli("spindoctor", args + ["--apply"])
+
+        # No time limit: every file is compared, which can take minutes.
+        self._run_background(lambda: self._cli_json(args + ["--json"], timeout=None), done, failed)
+
+    @staticmethod
+    def _restore_question(plan: dict) -> str:
+        """What ``backup restore --json`` says will happen, as a question."""
+        def files(count: int) -> str:
+            return f"{count:,} file{'' if count == 1 else 's'}"
+
+        lines = [f"This restores these parts from\n{plan['backup']}\n"]
+        if plan["status"] != "complete":
+            lines.insert(0, f"This backup is {plan['status']}. {plan['status_note']}\n")
+        for part in plan["parts"]:
+            app = part["component"] == "hyperspin-app"
+            what = f"• {'HyperSpin itself' if app else part['component']}, to {part['to']}: "
+            what += f"replaces {files(part['replaced'])} (not the same as the backup's: {part['changed']:,})"
+            if part["newer"]:
+                what += f", keeps {files(part['newer'])} newer than the backup's"
+            what += (", keeps the rest of that folder" if app else
+                     f", keeps {files(part['kept'])} the backup doesn't have")
+            lines.append(what)
+        if plan["skipped"]:
+            lines.append("\nNot restored, because this backup doesn't have them: "
+                         + ", ".join(part.split(":")[0] for part in plan["skipped"]))
+        if plan["not_chosen"]:
+            lines.append("\nNot restored, because not every box at the top of this page is checked: "
+                         + ", ".join(plan["not_chosen"]))
+        if plan["notes"]:
+            lines.append("\n" + "\n".join(plan["notes"]))
+        lines.append("\nReplaced files can't be brought back. Continue?")
+        return "\n".join(lines)
 
     # ── Migrate tab ───────────────────────────────────────────────────────────
 

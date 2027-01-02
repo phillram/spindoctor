@@ -165,19 +165,50 @@ spindoctor backup restore --backup E:\Backups\<backup-folder>
 ```
 
 Replace the placeholder with the actual folder. Full snapshots default to all
-components: ROMs, databases, media, emulators, RocketLauncher, LEDBlinky and
-SpinDoctor settings. `hyperspin` means databases/media, **not** every frontend
-file or Windows dependency. Back those up separately.
+components: ROMs, databases, media, HyperSpin itself, emulators, RocketLauncher,
+LEDBlinky, and SpinDoctor settings. HyperSpin itself (`hyperspin-app`) is
+`HyperSpin.exe`, `Settings`, and everything else beside `Databases` and `Media`.
+`hyperspin` means databases and media only. In the GUI, HyperSpin itself is in the
+backup when every box is checked.
 
-Backups are ordinary directories with manifests. Inspect incomplete/failed
-snapshots before trusting them. `settings` contains credentials.
-Restore previews first; `--overwrite` replaces the current folders, including
-anything changed since the backup. Each one is kept until its copy is complete
-and put back if the copy fails. When the drive has no room for both, it is
-deleted first, so free some space or keep another copy. When the backup can't fit
-even then, the preview says so and `--apply` stops before it changes anything.
-SpinDoctor's own settings are copied over the current ones instead.
-`--use-current-paths` uses the paths configured on the destination PC.
+Not in any backup: Windows drivers and runtimes, ROM folders RocketLauncher reads
+that are outside the folders in Setup, and PC games outside them. The preview and
+the end of the backup name the ones it finds, so back those up separately.
+
+Backups are ordinary directories with manifests. A file that can't be read
+doesn't stop the rest. `backup list` shows each backup's status:
+
+| Status | Meaning |
+| --- | --- |
+| complete | Everything it should have was copied. |
+| incomplete | Some files, or a whole folder such as one on an unplugged drive, couldn't be copied. `backup info` names them. |
+| unfinished | It was cut off, or is still being made. Only the parts `backup info` lists are whole. |
+| unchecked | An older version of SpinDoctor made it, and didn't note whether everything was copied. It can be restored. |
+| damaged | Its `manifest.json` can't be read, so it can't be restored. |
+
+The `Settings` folder in a backup holds your scraper passwords and keys as plain
+text, because a restore needs them. Keep the backup somewhere private.
+
+Restore previews first. It says how many files each part replaces, and how many it
+keeps because the backup doesn't have them. `--overwrite` replaces files that are
+there now, including ones you changed since the backup. Files the backup doesn't
+have stay. The current folder is kept until the copy is complete and put back if
+the copy fails. When the drive has no room for both, or the folder has linked
+folders in it, files are replaced one at a time. When the backup can't fit even
+then, the preview says so and `--apply` stops before it changes anything. A part
+that fails doesn't stop the others, and the end says which parts were restored.
+
+If a restore was cut off, a folder ending in `.before-restore` is left beside the
+restored one. It holds your files: don't delete it. `backup list` names it, and
+restoring that part again with `--overwrite` puts them back. Until then, a new
+backup of that part is marked incomplete. A folder ending in `.restoring` holds
+only copies from the backup.
+
+SpinDoctor's own settings are merged into the current ones. Without `--overwrite`,
+files newer than the backup's stay. `--use-current-paths` restores to the folders
+configured on this PC and keeps those folder settings. A folder from the backup
+that doesn't exist on this PC is never put in the settings, and a folder set here
+stays when the backup has none.
 Keep the backup outside the source tree.
 
 ![The Backup & Restore page](screenshots/13-backup-restore.png)
@@ -213,7 +244,7 @@ it ends by naming them, and you can delete that old folder yourself.
 
 **New PC:** create a backup, configure destination paths there, then preview
 `backup restore --use-current-paths`. Include settings deliberately, since they
-can contain old paths/credentials. A SpinDoctor snapshot is not a Windows image.
+contain credentials; folders you configured there stay as they are. A SpinDoctor snapshot is not a Windows image.
 
 **Already moved manually:** update configuration and system overrides;
 use `repath-system --help` for PCLauncher prefixes. It leaves a `Rom_Path` that

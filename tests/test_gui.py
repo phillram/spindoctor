@@ -273,7 +273,149 @@ def test_backup_components_match_cli_components():
     `--include`."""
     from spindoctor import backup as backup_mod
     gui_keys = tuple(key for key, _desc in gui._BACKUP_COMPONENTS)
-    assert gui_keys == backup_mod.ALL_COMPONENTS
+    # HyperSpin itself has no checkbox: it goes with "everything", which the
+    # GUI asks for by leaving --include out.
+    assert gui_keys == tuple(c for c in backup_mod.ALL_COMPONENTS if c != "hyperspin-app")
+
+
+def _backup_gui(monkeypatch, tmp_path, **options):
+    """The Backup & Restore page, with the real CLI behind its lookups."""
+    import json
+    from click.testing import CliRunner
+    from spindoctor.cli import cli
+
+    app = _process_gui(monkeypatch)
+    app._backup_target_var = _Value(str(tmp_path / "out"))
+    app._backup_restore_path_var = _Value("")
+    app._backup_restore_combo = {}
+    app._backup_component_vars = {key: _Value(True) for key, _desc in gui._BACKUP_COMPONENTS}
+    app._backup_use_current_var = _Value(False)
+    app._backup_overwrite_var = _Value(options.get("overwrite", True))
+    app._global_apply_var = _Value(options.get("apply", True))
+    app._global_verbose_var = _Value(False)
+    app._flash_validation = Mock()
+    app._set_status = Mock()
+    app._run_cli = Mock()
+    app.messagebox.askyesno = Mock(return_value=options.get("answer", True))
+
+    def cli_json(args, timeout=30):
+        result = CliRunner().invoke(cli, args)
+        if result.exit_code:
+            raise RuntimeError(result.output)
+        return json.loads(result.output)
+
+    def now(work, done, failed):
+        try:
+            value = work()
+        except RuntimeError as exc:
+            failed(exc)
+        else:
+            done(value)
+
+    app._cli_json = cli_json
+    app._run_background = now
+    return app
+
+
+def _backed_up(config_home, monkeypatch, tmp_path):
+    """A backup to restore. Make it before `_backup_gui`, which takes threads away."""
+    from spindoctor import backup, config
+
+    monkeypatch.setattr(backup, "CONFIG_DIR", config_home)
+    for path in ("Emulators/mame.exe", "ROMs/pacman.zip"):
+        (tmp_path / path).parent.mkdir(parents=True)
+        (tmp_path / path).write_text("saved")
+    cfg = config.Config(emulators_dir=str(tmp_path / "Emulators"), roms_dir=str(tmp_path / "ROMs"))
+    config.save_config(cfg)
+    return backup.apply_backup(backup.plan_backup(cfg, tmp_path / "out", ["roms", "emulators"]), cfg)
+
+
+def test_scan_never_keeps_a_backup_from_another_folder(monkeypatch, tmp_path, config_home):
+    root = _backed_up(config_home, monkeypatch, tmp_path)
+    cut_off = root.with_name("spindoctor-backup-99990101_000000")
+    cut_off.mkdir()
+    old = root.with_name("spindoctor-backup-99980101_000000")
+    old.mkdir()
+    (old / "manifest.json").write_text('{"items": []}')
+    app = _backup_gui(monkeypatch, tmp_path)
+    app._backup_restore_path_var.set("E:/Old/spindoctor-backup-20200101_000000")
+
+    app._scan_backup_folders()
+    assert app._backup_restore_combo["values"] == [f"{cut_off}  (unfinished)", f"{old}  (unchecked)", str(root)]
+    assert app._picked_backup() == str(root)
+    assert "1 of them not complete" in app._set_status.call_args.args[0]
+
+    app._backup_restore_path_var.set(f"{cut_off}  (unfinished)")
+    app._scan_backup_folders()
+    assert app._picked_backup() == str(cut_off)   # the user's own pick stays
+
+    (tmp_path / "empty").mkdir()
+    app._backup_target_var.set(str(tmp_path / "empty"))
+    app._scan_backup_folders()
+    assert app._picked_backup() == ""
+
+
+@pytest.mark.parametrize("answer", [True, False])
+def test_restore_question_names_what_will_be_restored(monkeypatch, tmp_path, config_home, answer):
+    root = _backed_up(config_home, monkeypatch, tmp_path)
+    (tmp_path / "Emulators" / "mame.exe").write_text("changed since")
+    (tmp_path / "Emulators" / "hiscore.dat").write_text("only here")
+    app = _backup_gui(monkeypatch, tmp_path, answer=answer)
+    app._backup_restore_path_var.set(str(root))
+    app._backup_component_vars["roms"].set(False)
+    app._backup_component_vars["settings"].set(False)
+
+    app._run_backup_restore()
+
+    question = app.messagebox.askyesno.call_args.args[1]
+    parts = [line for line in question.splitlines() if line.startswith("•")]
+    assert parts == [f"• emulators, to {tmp_path / 'Emulators'}: replaces 1 file (not the same as the "
+                     "backup's: 1), keeps 1 file the backup doesn't have"]
+    assert "is checked: roms" in question
+    missing = next(line for line in question.splitlines() if "this backup doesn't have them: " in line)
+    assert "media" in missing and "roms" not in missing
+    assert app._run_cli.called is answer
+    if answer:
+        args = app._run_cli.call_args.args[1]
+        assert args[-1] == "--apply" and "emulators" in args[args.index("--include") + 1].split(",")
+
+
+def test_restore_is_asked_about_once(monkeypatch, tmp_path, config_home):
+    """Comparing the files can take minutes, time enough to click again or start something else."""
+    root = _backed_up(config_home, monkeypatch, tmp_path)
+    app = _backup_gui(monkeypatch, tmp_path)
+    app._backup_restore_path_var.set(str(root))
+    app._run_background = Mock()
+    app._refused_as_busy = Mock(return_value=True)
+    app._run_backup_restore()
+    app._run_background.assert_not_called()
+
+    app._refused_as_busy.return_value = False
+    app._run_backup_restore()
+    app._run_backup_restore()
+    app._run_background.assert_called_once()
+    _work, done, _failed = app._run_background.call_args.args
+    done(None)
+    app._run_backup_restore()
+    assert app._run_background.call_count == 2
+
+
+def test_restore_over_folders_in_use_says_to_turn_on_overwrite(monkeypatch, tmp_path, config_home):
+    root = _backed_up(config_home, monkeypatch, tmp_path)
+    app = _backup_gui(monkeypatch, tmp_path, overwrite=False)
+    app._backup_restore_path_var.set(str(root))
+    app._run_backup_restore()
+    assert "Overwrite existing folders" in app.messagebox.showerror.call_args.args[1]
+    app.messagebox.askyesno.assert_not_called()
+    app._run_cli.assert_not_called()
+
+
+def test_restore_that_cant_be_looked_up_shows_why_and_changes_nothing(monkeypatch, tmp_path, config_home):
+    app = _backup_gui(monkeypatch, tmp_path)
+    app._backup_restore_path_var.set(str(tmp_path))   # not a backup
+    app._run_backup_restore()
+    app.messagebox.askyesno.assert_not_called()
+    assert app._run_cli.call_args.args[1] == ["backup", "restore", "--backup", str(tmp_path), "--overwrite"]
 
 
 # ─── Migrate tab presets ──────────────────────────────────────────────────────

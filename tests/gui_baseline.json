@@ -97,7 +97,7 @@
     "commands": [
      {
       "exit": 1,
-      "run": "spindoctor backup restore --backup \"<CAB>/Staging\" --apply"
+      "run": "spindoctor backup restore --backup \"<CAB>/Staging\""
      }
     ],
     "outcome": "command"

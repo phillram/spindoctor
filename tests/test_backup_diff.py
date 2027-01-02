@@ -102,3 +102,23 @@ def test_diff_matches_a_file_whose_name_changed_case_as_before(tmp_path):
     result = CliRunner().invoke(cli, ["diff", str(selected)])
     assert result.exit_code == 0, result.output
     assert "No differences found" in result.output
+
+
+def test_diff_shows_only_what_a_backup_is_meant_to_hold(tmp_path, config_home, monkeypatch):
+    """Media sits in HyperSpin's folder, and the running GUI's lock in SpinDoctor's."""
+    from spindoctor import backup
+    from spindoctor.config import Config
+
+    monkeypatch.setattr(backup, "CONFIG_DIR", config_home)
+    hyperspin = tmp_path / "HyperSpin"
+    for path in ("HyperSpin.exe", "Media/MAME/a.png", "Databases/MAME/MAME.xml"):
+        write_bytes(hyperspin / path, b"x")
+    write_bytes(config_home / "gui.lock", b"x")
+    write_bytes(config_home / "favorites.json", b"{}")
+    config = Config(hyperspin_dir=str(hyperspin))
+    root = backup.apply_backup(
+        backup.plan_backup(config, tmp_path / "out", ["hyperspin-app", "settings"]), config)
+    assert "No differences found" in CliRunner().invoke(cli, ["diff", str(root)]).output
+
+    write_bytes(hyperspin / "Settings" / "new.ini", b"x")
+    assert "new.ini" in CliRunner().invoke(cli, ["diff", str(root)]).output

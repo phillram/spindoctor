@@ -17,7 +17,9 @@ shape looks similar across modules; their semantics diverge.
 from __future__ import annotations
 
 import errno
+import filecmp
 import hashlib
+import itertools
 import os
 import re
 import shutil
@@ -93,6 +95,16 @@ def atomic_write_bytes(target: Path, data: bytes, tmp_dir: Optional[Path] = None
                 pass
 
 
+def discard(tmp) -> None:
+    """Delete a temporary file, if it can be."""
+    try:
+        if not os.path.islink(tmp):
+            os.chmod(tmp, stat.S_IREAD | stat.S_IWRITE)   # Windows won't delete a read-only file
+        os.unlink(tmp)
+    except OSError:
+        pass
+
+
 def copy_replace(src: Path, dest: Path, *, follow_symlinks: bool = True) -> None:
     """``shutil.copy2`` over *dest* in one step: the copy is made beside it and
     takes its place once whole, so a copy that fails or is cut short leaves
@@ -114,10 +126,7 @@ def copy_replace(src: Path, dest: Path, *, follow_symlinks: bool = True) -> None
         shutil.copy2(src, tmp, follow_symlinks=follow_symlinks)
         _replace_when_free(tmp, dest)
     except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+        discard(tmp)
         raise
 
 
@@ -242,8 +251,46 @@ def free_bytes(path: Path) -> int:
         return 0
 
 
-def dir_size(path: Path) -> int:
-    """Total bytes in a file or tree, skipping missing or unreadable files."""
+def long_path(path) -> str:
+    r"""*path* in the form Windows takes past 260 characters (``\\?\``); as it
+    is on other systems. :func:`plain_path` undoes it, for a message."""
+    path = os.fspath(path)
+    if os.name != "nt" or path.startswith("\\\\?\\"):
+        return path
+    path = os.path.abspath(path)
+    return "\\\\?\\" + ("UNC" + path[1:] if path.startswith("\\\\") else path)
+
+
+def plain_path(text: str) -> str:
+    """*text*, a path or an error with one in it, without what long_path added."""
+    for slash in ("\\\\", "\\"):   # an error's text doubles them
+        text = text.replace(f"{slash}{slash}?{slash}UNC", slash).replace(f"{slash}{slash}?{slash}", "")
+    return text
+
+
+def is_linked(entry) -> bool:
+    """Whether *entry*, an ``os.DirEntry``, is a link or a Windows junction."""
+    if entry.is_symlink():
+        return True
+    attributes = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
+    return bool(attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _followed(entry, folder, trail: tuple) -> Optional[tuple]:
+    """*trail* for what is in *entry*, a folder in *folder*; None when it is a
+    link back to a folder it is in, which would never end. A trail holds the
+    folders each link on the way was in."""
+    if not is_linked(entry):
+        return trail
+    trail += (Path(folder),)
+    return None if any(is_within(here, Path(entry.path)) for here in trail) else trail
+
+
+def dir_size(path: Path, *, follow_links: bool = False, ignore=None) -> int:
+    """Total bytes in a file or tree, skipping missing or unreadable files.
+
+    With *follow_links*, what linked folders hold counts too, as
+    :func:`copy_tree` copies it; *ignore* is as it is there."""
     try:
         info = path.stat()
     except OSError:
@@ -251,15 +298,24 @@ def dir_size(path: Path) -> int:
     if stat.S_ISREG(info.st_mode):
         return info.st_size
     total = 0
-    pending = [path]
+    top = long_path(path)
+    pending: list = [(top, ())]
     while pending:
-        directory = pending.pop()
+        directory, trail = pending.pop()
         try:
             with os.scandir(directory) as entries:
+                if ignore:
+                    entries = list(entries)
+                    skip = set(ignore(os.fspath(path) + directory[len(top):], [e.name for e in entries]))
+                    entries = [e for e in entries if e.name not in skip]
                 for entry in entries:
                     try:
-                        if entry.is_dir(follow_symlinks=False):
-                            pending.append(entry.path)
+                        if follow_links and entry.is_dir():
+                            inside = _followed(entry, directory, trail)
+                            if inside is not None:
+                                pending.append((entry.path, inside))
+                        elif entry.is_dir(follow_symlinks=False):
+                            pending.append((entry.path, trail))
                         else:
                             # The listing already holds the size (Windows reads it
                             # without opening the file); a link is followed.
@@ -279,28 +335,63 @@ COPY_WORKERS = 8
 _COPY_BATCH = 256
 
 
-def _copy_batch(pairs) -> list:
+_copy_number = itertools.count(1)
+
+
+def same_contents(src, copy) -> bool:
+    """Whether both files can be read and hold the same bytes."""
+    try:
+        return filecmp.cmp(src, copy, shallow=False)
+    except OSError:
+        return False
+
+
+def _copy_whole(src, dest) -> None:
+    """``shutil.copy2``, under another name until it is whole. A copy that stops
+    halfway, and maybe can't be deleted either, then never passes for the file."""
+    tmp = os.path.join(os.path.dirname(dest), f"{ATOMIC_TMP_PREFIX}{os.getpid()}-{next(_copy_number)}.tmp")
+    try:
+        try:
+            shutil.copy2(src, tmp)
+        except OSError:
+            # Only its date or attributes couldn't be copied? Its size doesn't
+            # tell: Windows makes the copy full size before it fills it.
+            if not same_contents(src, tmp):
+                raise
+        _replace_when_free(tmp, dest)
+    except BaseException:
+        discard(tmp)
+        raise
+
+
+def _copy_batch(pairs, sturdy: bool) -> list:
     errors = []
     for src, dest in pairs:
         try:
-            shutil.copy2(src, dest)
+            (_copy_whole if sturdy else shutil.copy2)(src, dest)
         except OSError as why:
             errors.append((src, dest, str(why)))
     return errors
 
 
 def copy_tree(src, dest, *, ignore=None, dirs_exist_ok: bool = False, symlinks: bool = False,
-              workers: Optional[int] = None) -> str:
+              workers: Optional[int] = None, sturdy: bool = False) -> str:
     """``shutil.copytree(src, dest)``, copying several files at once.
 
     Same result: folders are made as it goes, files are copied with
     ``copy2``, folders get their dates last, links are followed (or, with
     *symlinks*, copied as links), and every failure is collected into one
-    ``shutil.Error`` at the end. Interrupted,
-    it stops handing out files and waits for the ones being copied."""
+    ``shutil.Error`` at the end. A linked folder that leads back to one it is
+    in is one of those failures: copying it would never end. Interrupted,
+    it stops handing out files and waits for the ones being copied.
+
+    With *sturdy*, a file has its own name only once it is whole, and Windows
+    takes paths over 260 characters. The caller then has to do so too, and to
+    pass over the temporary files (:data:`ATOMIC_TMP_PREFIX`) a kill leaves."""
     from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 
-    src, dest = os.fspath(src), os.fspath(dest)
+    named, made = os.fspath(src), os.fspath(dest)
+    src, dest = (long_path(src), long_path(dest)) if sturdy else (named, made)
     errors: list = []
     folders: list = []
     workers = max(1, workers or COPY_WORKERS)
@@ -320,16 +411,18 @@ def copy_tree(src, dest, *, ignore=None, dirs_exist_ok: bool = False, symlinks: 
             pending.pop(0)
 
     try:
-        stack = [(src, dest)]
+        stack: list = [(src, dest, ())]
         while stack:
-            here, there = stack.pop()
+            here, there, trail = stack.pop()
             try:
                 with os.scandir(here) as it:
                     entries = list(it)
-                skip = set(ignore(here, [e.name for e in entries])) if ignore else set()
+                skip = set(ignore(named + here[len(src):], [e.name for e in entries])) if ignore else set()
                 os.makedirs(there, exist_ok=dirs_exist_ok)
             except OSError as why:
                 if here == src:
+                    if isinstance(why.filename, str):
+                        why.filename = plain_path(why.filename)
                     raise  # as copytree: the top folder itself
                 errors.append((here, there, str(why)))
                 continue
@@ -344,19 +437,23 @@ def copy_tree(src, dest, *, ignore=None, dirs_exist_ok: bool = False, symlinks: 
                         shutil.copystat(entry.path, target, follow_symlinks=False)
                         continue
                     is_dir = entry.is_dir()
+                    inside = _followed(entry, here, trail) if is_dir else None
                 except OSError as why:
                     errors.append((entry.path, target, str(why)))
                     continue
                 if is_dir:
-                    stack.append((entry.path, target))
+                    if inside is None:
+                        errors.append((entry.path, target, "this link leads back to a folder it is in"))
+                    else:
+                        stack.append((entry.path, target, inside))
                     continue
                 batch.append((entry.path, target))
                 if len(batch) >= _COPY_BATCH:
-                    pending.append(pool.submit(_copy_batch, batch))
+                    pending.append(pool.submit(_copy_batch, batch, sturdy))
                     batch = []
                     drain(4 * workers)
         if batch:
-            pending.append(pool.submit(_copy_batch, batch))
+            pending.append(pool.submit(_copy_batch, batch, sturdy))
         drain(0)
     except BaseException:
         for future in pending:
@@ -372,8 +469,8 @@ def copy_tree(src, dest, *, ignore=None, dirs_exist_ok: bool = False, symlinks: 
             if getattr(why, "winerror", None) is None:
                 errors.append((here, there, str(why)))
     if errors:
-        raise shutil.Error(errors)
-    return dest
+        raise shutil.Error([tuple(map(plain_path, error)) for error in errors])
+    return made
 
 
 def unique_path(path: Path) -> Path:
