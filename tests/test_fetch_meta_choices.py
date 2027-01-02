@@ -3,6 +3,7 @@
 Saved decisions outrank new scores in every CLI selection mode.
 """
 import csv
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -10,7 +11,7 @@ from click.testing import CliRunner
 
 from spindoctor import matcher, scraper
 from spindoctor.cli import cli
-from spindoctor.config import save_config
+from spindoctor.config import load_config, save_config
 from spindoctor.database import GameEntry, HyperspinDatabase, load_database
 from spindoctor.scraper import GameMetadata
 from tests.helpers import build_nes_library
@@ -463,4 +464,54 @@ def test_games_without_a_sure_match_are_listed_with_their_ids(isolated_config, t
 
     out = " ".join(result.output.split())
     assert "mario Mario Bros. 3 (1988), 70%, ScreenScraper ID 1234 Marion, 60%, LaunchBox" in out
-    assert "config game-override set" in out
+    assert "match set" in out and "Fix one game on Metadata & Media" in out
+
+
+# ─── picking the match by hand ────────────────────────────────────────────────
+
+def _match(*args, code=0):
+    result = CliRunner().invoke(cli, ["match", *args])
+    assert result.exit_code == code, result.output
+    return result
+
+
+def test_a_match_picked_by_hand_is_the_one_the_next_run_uses(isolated_config, tmp_path, monkeypatch):
+    """A run that was unsure could only be settled by looking up an ID yourself."""
+    monkeypatch.setattr(matcher, "CACHE_DIR", tmp_path / "decisions")
+    cfg = build_nes_library(tmp_path)
+    sure = GameMetadata(name="Mario Two", source="screenscraper", source_id="1", year="2001", match_score=.97)
+    right = GameMetadata(name="Mario One", source="launchbox", source_id="7", year="1999", match_score=.5)
+    monkeypatch.setattr(scraper, "build_client", lambda *args, **kwargs: SimpleNamespace(
+        fetch_with_search=lambda *args, **kwargs: [sure, right], search=lambda *args: [right]))
+    game = ("--system", "nes", "--game", "mario")
+    found = json.loads(_match("candidates", *game, "--json").stdout)["games"]
+    assert [(g["choice"], g["name"]) for g in found] == [
+        ("screenscraper:1", "Mario Two"), ("launchbox:7", "Mario One")]
+
+    _match("set", *game, "launchbox:7")
+    fetch = ["fetch-meta", *game, "--all-games", "--skip-ambiguous", "--apply"]
+    CliRunner().invoke(cli, fetch)
+    assert load_database("nes", cfg.databases_dir).games()["mario"].year == "1999"
+
+    # An ID every source is asked for; it takes the choice's place, and a skip takes its.
+    _match("set", *game, "screenscraper:1")
+    assert load_config().game_overrides == {"nes": {"mario": {"screenscraper_id": 1}}}
+    assert not json.loads(_match("list", "--json").stdout).get("nes")
+    _match("set", *game, "skip")
+    assert load_config().game_overrides == {}
+    assert json.loads(_match("list", "--system", "nes", "--json").stdout) == {"nes": {"mario": "skip"}}
+
+
+def test_one_saved_choice_can_be_cleared(isolated_config, tmp_path, monkeypatch):
+    monkeypatch.setattr(matcher, "CACHE_DIR", tmp_path / "decisions")
+    matcher.save_cache("nes", {"mario": "launchbox:7", "zelda": matcher.SKIP_SENTINEL})
+    _match("clear", "--system", "nes", "--game", "mario", "--yes")
+    assert matcher.load_cache("nes") == {"zelda": matcher.SKIP_SENTINEL}
+
+
+@pytest.mark.parametrize("choice", ["5775", "screenscraper:", "screenscraper:five", "nowhere:5"])
+def test_a_match_that_isnt_one_is_turned_down(isolated_config, tmp_path, monkeypatch, choice):
+    monkeypatch.setattr(matcher, "CACHE_DIR", tmp_path / "decisions")
+    build_nes_library(tmp_path)
+    assert "match candidates" in _match("set", "--system", "nes", "--game", "mario", choice, code=2).output
+    assert not matcher.load_cache("nes") and load_config().game_overrides == {}

@@ -20,7 +20,7 @@ from click.testing import CliRunner
 from spindoctor import config as config_mod
 from spindoctor import self_doctor
 from spindoctor.cli import cli
-from spindoctor.config import Config, save_config
+from spindoctor.config import Config, load_config, save_config
 
 
 # ─── is_valid ────────────────────────────────────────────────────────────────
@@ -79,6 +79,12 @@ def test_ignore_list_for_a_system_has_the_global_entries(config_home):
     save_config(Config(ignore_lists={"_global": ["BIOS"], "NES": ["Rally"], "MAME": ["Orbit"]}))
     output = CliRunner().invoke(cli, ["ignore", "list", "--system", "nes"]).output
     assert "BIOS" in output and "Rally" in output and "Orbit" not in output
+
+
+def test_several_games_leave_the_ignore_list_at_once(config_home):
+    save_config(Config(ignore_lists={"NES": ["Rally", "Orbit v1.zip", "Comet"]}))
+    result = CliRunner().invoke(cli, ["ignore", "remove", "Rally", "Orbit v1.zip", "--system", "NES"])
+    assert result.exit_code == 0 and load_config().ignore_lists["NES"] == ["Comet"]
 
 
 def test_is_ignored_checks_global_and_system_lists():

@@ -5,6 +5,7 @@ from tests.helpers import write_bytes as _write_bytes
 from spindoctor import config
 from spindoctor import media_scan
 
+import json
 from pathlib import Path
 
 import pytest
@@ -593,3 +594,4 @@ def test_a_preview_names_the_files_and_what_they_replace(isolated_config, tmp_pa
 
     out = " ".join(CliRunner().invoke(cli, [*command, "--overwrite"]).output.split())
     assert "Luigi.png → nes: Luigi, wheel, replaces Luigi.png" in out and "stay out" not in out
+    assert json.loads(CliRunner().invoke(cli, [*command, "--json"]).output) == {"new": 2, "replaces": 1}

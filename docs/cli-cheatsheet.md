@@ -73,6 +73,8 @@ spindoctor update-db --system MAME
 spindoctor update-db --system "Sony Playstation 2" --game "Okami (USA)" --apply
 spindoctor fetch-meta --system MAME --auto-best
 spindoctor fetch-media --system MAME --types wheel,background,video
+spindoctor match candidates --system MAME --game pacman
+spindoctor match set --system MAME --game pacman screenscraper:1234
 spindoctor fetch-steam-media --system "PC Games" --game Hades --steam-id 1145360
 spindoctor media-scan D:\MediaPack --system MAME
 spindoctor check-videos --all
@@ -169,6 +171,7 @@ spindoctor fix-paths --from D:\Arcade --to E:\Cabinet
 spindoctor cleanup categories
 spindoctor cleanup audit
 spindoctor cleanup run --include metadata-cache
+spindoctor find-orphan-media --all --apply
 ```
 
 Replace `<backup-folder>` before running. [Recovery syntax varies by command](workflows.md#recovery-from-mistakes);

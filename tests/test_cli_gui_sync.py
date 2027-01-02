@@ -35,23 +35,24 @@ GUI_SOURCE = Path(__file__).resolve().parents[1] / "spindoctor" / "gui.py"
 GUI_GAPS = {
     "boot-intros list",
     "boot-intros off", "boot-intros on", "check-videos", "cleanup categories",
-    "config game-override list", "config init", "config system clear", "emulator-title list", "emulator-title remove", "emulator-title set", "fav clear",
+    "config init", "config system clear", "emulator-title list", "emulator-title remove", "emulator-title set", "fav clear",
     "game list", "game move", "game move-down", "game move-up", "game sort",
     "generate-media fonts", "generate-media stages", "generate-media tidy", "ignore clear",
-    "introvideo list", "launchbox-db status", "launchbox-db update", "ledblinky admin-buttons set",
+    "introvideo list", "ledblinky admin-buttons set",
     "ledblinky admin-leds add", "ledblinky admin-leds randomize", "ledblinky admin-leds remove",
     "ledblinky admin-leds show",
     "ledblinky colors list",
     "ledblinky profiles", "mainmenu down", "mainmenu edit", "mainmenu hide",
     "mainmenu reorder", "mainmenu set-order", "mainmenu show", "mainmenu up", "mame-inputs",
     "pc-rename", "pc-set", "recent clear", "self-doctor", "stats-report clear-wheel",
-    "theme-pack-create", "theme-scan",
+    "theme-scan",
 }
 
 # Commands that have no button on purpose, and what to use instead. Console runs them all.
 NO_BUTTON = {
     "fav sync": "a refresh of the Favorites wheel does it first",
     "backup info": "the restore window shows what is in a backup",
+    "ignore list": "Maintenance lists the ignored games",
 
     "repath-system": "Fix paths on Migration does it for the whole library",
 }
@@ -88,6 +89,8 @@ ALLOWED_IMPORTS = {
     "scraper:_fmt_duration", "scraper:MetadataError", "introvideo:IntroVideoError", "toolkit_helpers:HELPERS",
     "_wheels:DEFAULT_SYNTHETIC_NAMES", "startup_wait:MAX_MINUTES",
     "introvideo:VIDEO_EXTENSIONS", "playtime:format_duration",
+    # Widgets, not work.
+    "gui_parts:Fold", "gui_parts:Table",
 }
 
 # Backend imports through which the GUI still does work beside the CLI.

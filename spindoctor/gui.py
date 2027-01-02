@@ -220,10 +220,8 @@ _SYSTEM_FOLLOWERS: tuple[tuple[str, str], ...] = (
     ("_verify_system_var", ""),
     ("_inspect_system_var", "_refresh_inspect_games"),
     ("_fav_system_var", "_refresh_fav_games"),
-    ("_match_system_var", ""),
     ("_games_system_var", "_on_games_system_change"),
     ("_organize_system_var", ""),
-    ("_madd_system_var", "_refresh_madd_games"),
     ("_ovr_system_var", ""),
     ("_curate_system_var", ""),
     ("_ignore_system_var", "_refresh_ignore_games"),
@@ -239,7 +237,6 @@ _GAME_PICKERS: tuple[tuple[str, str, str, bool, tuple[str, ...]], ...] = (
     ("_rename_system_var", "_rename_game_combo", "_rename_game_var", True, ("_rename_to_var",)),
     ("_fav_system_var", "_fav_rom_combo", "_fav_rom_var", True, ()),
     ("_inspect_system_var", "_inspect_rom_combo", "_inspect_rom_var", True, ()),
-    ("_madd_system_var", "_madd_game_combo", "_madd_game_var", True, ("_madd_file_var",)),
     ("_ignore_system_var", "_ignore_game_combo", "_ignore_game_var", True, ()),
     ("_meta_system_var", "_meta_game_combo", "_meta_game_var", False, ()),
     ("_uc_system_var", "_uc_game_combo", "_uc_game_var", False, ()),
@@ -254,8 +251,8 @@ _PAGE_SUMMARIES = {
     "Diagnostics": "Check for problems without changing your library. Reports and caches may be saved.",
     "Systems": "Add, sort and organize the systems on the HyperSpin main menu.",
     "Games": "Reorder, rename, clone and fix the games in one system.",
-    "Metadata & Media": "Download game info and artwork, import local media, and keep databases in sync with your ROMs.",
-    "Maintenance": "Remove duplicate games, clear caches and manage the ignore list.",
+    "Metadata & Media": "Get missing info and artwork.",
+    "Maintenance": "Remove extra copies, and free up space.",
     "Custom Wheels": "Favorites, Recently Played, and Most Played.",
     "Cabinet Tools": "Helper programs that run on the cabinet.",
     "Intro Video": "Choose what HyperSpin plays when it starts.",
@@ -762,22 +759,56 @@ def _setting_text(value) -> str:
     return f"{value:g}" if isinstance(value, float) else str(value)
 
 
-# Metadata / media "Source" choices; the first word is passed as --source.
-_SOURCE_CHOICES: tuple[str, ...] = (
-    "both (SS primary)", "screenscraper", "thegamesdb", "launchbox", "libretro",
-    "arcadedb", "launchbox,thegamesdb (LaunchBox first)",
-    "launchbox,libretro,thegamesdb (free sources first)",
-    "arcadedb,launchbox (arcade wheels)",
+# Metadata & Media "From" choices, each with what is passed as --source.
+_SOURCE_CHOICES: tuple[tuple[str, str], ...] = (
+    ("Automatic", "both"), ("ScreenScraper", "screenscraper"), ("TheGamesDB", "thegamesdb"),
+    ("LaunchBox", "launchbox"), ("libretro (pictures only)", "libretro"), ("ArcadeDB (arcade games)", "arcadedb"),
+    ("LaunchBox, then TheGamesDB", "launchbox,thegamesdb"),
+    ("LaunchBox, libretro, then TheGamesDB", "launchbox,libretro,thegamesdb"),
+    ("ArcadeDB, then LaunchBox", "arcadedb,launchbox"),
 )
+_UNSURE_LEAVE_OUT, _UNSURE_TAKE_BEST = "Leave it out", "Take the best one"
+# Every kind of media, the common ones first.
+_META_KINDS = ("wheel", "background", "snap", "video", "artwork", "title", "fade", "trailer", "sound", "theme")
+_ANY_KIND = "Every kind"
+# Edit info for many games: words on the page, and what `batch-edit` calls them.
+_EDIT_FILTERS = {"Name": "name", "Genre": "genre", "Maker": "manufacturer", "Year": "year", "Missing": "missing"}
+_EDIT_FIELDS = {"Title": "description", "Genre": "genre", "Year": "year", "Maker": "manufacturer",
+                "Rating": "rating", "Players": "players"}
+_EDIT_NOTHING = "Nothing (only list)"
+_PACK_SCOPES = ("Everything", "The front end only", "This system only")
+_ID_NAMES = {"screenscraper_id": "ScreenScraper", "thegamesdb_id": "TheGamesDB", "steam_app_id": "Steam"}
 
 
 def _source_choice(configured: str) -> str:
-    """What a Source box shows for Setup's default_metadata_source. A list that
+    """What a From box shows for Setup's default_metadata_source. A list that
     isn't among the choices shows as it is, and runs the same."""
     wanted = ",".join(part.strip() for part in (configured or "").lower().split(","))
     if wanted in ("", "auto", "combined"):
-        return _SOURCE_CHOICES[0]
-    return next((choice for choice in _SOURCE_CHOICES if choice.split()[0] == wanted), wanted)
+        return _SOURCE_CHOICES[0][0]
+    return next((label for label, value in _SOURCE_CHOICES if value == wanted), wanted)
+
+
+def _source_value(choice: str) -> str:
+    """The ``--source`` of what a From box shows."""
+    return dict(_SOURCE_CHOICES).get(choice, choice)
+
+
+def _cli_failure(exc: Exception) -> str:
+    """Why a command a page reads from failed, in one line."""
+    said = " ".join(str(getattr(exc, "stderr", "") or "").split())
+    if isinstance(exc, subprocess.TimeoutExpired):
+        said = "it took too long."
+    return said[-300:] or str(exc)
+
+
+def _age_in_days(day: str) -> str:
+    """How long ago the date *day* (YYYY-MM-DD) is."""
+    try:
+        days = (datetime.now() - datetime.strptime(day, "%Y-%m-%d")).days
+    except ValueError:
+        return "of an unknown date"
+    return "from today" if days < 1 else f"{days} day{'' if days == 1 else 's'} old"
 
 
 # Custom Wheels → Favorites "Add to" choices → `fav add --wheel`.
@@ -873,26 +904,90 @@ _SCRUB_STATS_MODES: tuple[str, ...] = (
 )
 
 # Cleanup categories exposed as checkboxes on the Curate tab.
-# Each entry: (cli-key, friendly-label, safe-by-default).
-# Safe categories are pre-checked; unsafe ones start unchecked with a
-# warning that they remove undo/recovery options.
+# Each entry: (cli-key, name on the page, safe: nothing is lost that can't be made again).
 _CLEANUP_CATEGORIES: tuple[tuple[str, str, bool], ...] = (
-    ("metadata-cache",        "Scraper API responses",          True),
-    ("match-cache",           "Match decisions",                True),
-    ("media-pick-cache",      "Media picker decisions",         True),
-    ("pc-titles-cache",       "PC/Steam title confirmations",   True),
-    ("listxml-cache",         "MAME -listxml cache",            True),
-    ("preview-temp",          "Preview thumbnails",             True),
-    ("partial-downloads",     "Interrupted downloads",          True),
-    ("misplaced-manifests",   "Misplaced-ROM undo manifests",   False),
-    ("audit-exports",         "Audit CSV exports",              True),
-    ("migration-manifests",   "Migration undo manifests",       False),
-    ("restructure-manifests", "Restructure undo manifests",     False),
-    ("db-backups",            "HyperSpin DB backups",           False),
-    ("ledblinky-backups",     "LEDBlinky file backups",         False),
+    ("metadata-cache",        "Downloaded game info",                True),
+    ("listxml-cache",         "MAME's list of games",                True),
+    ("preview-temp",          "Preview pictures",                    True),
+    ("partial-downloads",     "Downloads that never finished",       True),
+    ("stale-atomic-writes",   "Temporary files left by a crash",     True),
+    ("audit-exports",         "Reports saved as CSV",                True),
+    ("match-cache",           "Matches you picked",                  True),
+    ("media-pick-cache",      "Pictures and videos you picked",      True),
+    ("pc-titles-cache",       "PC game titles you confirmed",        True),
+    ("misplaced-manifests",   "Undo records of moved ROMs",          False),
+    ("migration-manifests",   "Undo records of migrations",          False),
+    ("restructure-manifests", "Undo records of folder restructures", False),
+    ("db-backups",            "Copies of game lists",                False),
+    ("ledblinky-backups",     "Copies of LEDBlinky files",           False),
+    ("backup-folder",         "Copies in your backup folder",        False),
 )
-# In the first group, but not ticked: a choice made by hand is asked again.
+# Safe too, but a choice made by hand is asked again.
 _HAND_MADE_CATEGORIES = ("match-cache", "media-pick-cache", "pc-titles-cache")
+# Maintenance, Free up space: each line, and the kinds of files in it.
+_CLEANUP_GROUPS: dict[str, tuple[str, ...]] = {
+    "Downloaded info and temporary files": tuple(
+        key for key, _label, safe in _CLEANUP_CATEGORIES if safe and key not in _HAND_MADE_CATEGORIES),
+    "Choices you made by hand": _HAND_MADE_CATEGORIES,
+    "Backups and undo records": tuple(key for key, _label, safe in _CLEANUP_CATEGORIES if not safe),
+}
+_CLEANUP_NOTES = dict(zip(_CLEANUP_GROUPS, (
+    "They are downloaded or made again.", "You are asked again.", "Those changes can't be undone.")))
+# Maintenance, Which copy to keep: what a file name can say beside the usual four.
+_CURATE_REGIONS = ("USA", "World", "Europe", "Japan",
+                   "Australia", "Brazil", "France", "Germany", "Italy", "Korea", "Spain")
+
+
+def _cleanup_question(kinds: Sequence[str], sizes: Optional[dict], filters: Sequence[str]) -> str:
+    """What to ask before the files of *kinds* are deleted, or "" when there are none.
+
+    *sizes* is ``{kind: (files, bytes)}``, or None when they couldn't be counted.
+    """
+    labels = {key: label for key, label, _safe in _CLEANUP_CATEGORIES}
+    if sizes is None:
+        listed = list(kinds)
+        says = ["These files are deleted for good. How many there are couldn't be counted.",
+                "\n".join(f"• {labels[kind]}" for kind in listed)]
+    else:
+        listed = [kind for kind in kinds if sizes.get(kind, (0, 0))[0]]
+        if not listed:
+            return ""
+        count, size = (sum(part) for part in zip(*(sizes[kind] for kind in listed)))
+        says = [f"This deletes {_number_of(count, 'file')} ({_format_bytes_util(size)}) for good:",
+                "\n".join(f"• {labels[kind]}: {sizes[kind][0]:,}, {_format_bytes_util(sizes[kind][1])}"
+                          for kind in listed)]
+    if set(listed).intersection(_HAND_MADE_CATEGORIES):
+        says.append("You are asked again for what you picked by hand.")
+    if set(listed).intersection(_CLEANUP_GROUPS["Backups and undo records"]):
+        says.append("Without these backups and undo records, those earlier changes can't be undone.")
+    limits = [f"Only files older than {filters[filters.index('--older-than') + 1]} days go."
+              if "--older-than" in filters else "Files of any age go."]
+    if "--keep-recent" in filters:
+        limits.append(f"The newest {filters[filters.index('--keep-recent') + 1]} of each stay.")
+    return "\n\n".join([*says, " ".join(limits), "Delete them?"])
+
+
+def _number_of(count: int, what: str) -> str:
+    return f"{count:,} {what}{'' if count == 1 else 's'}"
+
+
+def _run_time(stamp: str) -> str:
+    """When a run was, from the ``YYYYMMDD_HHMMSS`` of its record."""
+    try:
+        when = datetime.strptime(stamp, "%Y%m%d_%H%M%S")
+    except ValueError:
+        return "unknown date"
+    year = "" if when.year == datetime.now().year else f" {when.year}"
+    return f"{when.day} {when:%b}{year} {when:%H:%M}"
+
+
+def _undo_text(runs: Sequence[dict]) -> str:
+    """What the Undo button takes back, from the records of one run, one per system."""
+    if not runs:
+        return "Nothing to undo"
+    count = sum(run["count"] for run in runs)
+    where = runs[0]["system"] or "unknown system" if len(runs) == 1 else f"{len(runs)} systems"
+    return f"Undo: {where}, {_run_time(runs[0]['timestamp'])}, {_number_of(count, 'file')}"
 
 
 # Verbs that never modify disk state and therefore never accept --apply.
@@ -942,7 +1037,7 @@ _REPORT_COMMANDS: frozenset[str] = frozenset({
     "find-global", "theme-scan", "diff",
     "stats-report", "self-doctor",
     "cleanup categories", "cleanup audit",
-    "ignore list", "match list",
+    "ignore list", "match list", "match candidates",
     "fav list", "recent list", "autorefresh status", "boot-intros list",
     "mainmenu show",
     "test --list-runs",
@@ -967,8 +1062,7 @@ _AT_ONCE_COMMANDS: frozenset[str] = frozenset({
     "config game-override set", "config game-override clear",
     "mainmenu edit",
     "ignore add", "ignore remove", "ignore clear",
-    "match clear",
-    "emulator-title set", "emulator-title remove",
+    "match clear", "emulator-title set", "emulator-title remove", "match set",
 })
 _READ_ONLY_COMMANDS: frozenset[str] = _REPORT_COMMANDS | _AT_ONCE_COMMANDS
 
@@ -982,9 +1076,8 @@ _SCAN_ONLY_FOOTERS: dict[str, str] = {
     ),
     "spindoctor find-orphan-media": (
         "\n=== SCAN COMPLETE ===\n"
-        "Nothing was deleted: the Diagnostics page only reports, also with Apply changes on. Deleting "
-        "can't be undone and asks first, so it needs a terminal: "
-        "spindoctor find-orphan-media --all --apply\n"
+        "Nothing was deleted. To delete them, use Find leftover art and videos on Maintenance, with "
+        "Apply changes on.\n"
     ),
 }
 
@@ -1015,7 +1108,7 @@ def _launches_games(args: Sequence[str]) -> bool:
 
 # Commands that ask before they change something, unless they get --yes.
 _ASKS_WITHOUT_YES: frozenset[str] = frozenset({
-    "curate", "ignore clear", "cleanup run", "match clear", "generate-media record"})
+    "curate", "ignore clear", "cleanup run", "match clear", "generate-media record", "find-orphan-media"})
 
 
 # Two-token subcommand pairs that ARE dry-run-capable (they support --apply)
@@ -1200,6 +1293,8 @@ def _deletes_for_good(args: Sequence[str]) -> str:
         return f"the ignore list of {systems}" if systems else "every ignore list"
     if command == "match clear" and yes:
         return f"the saved match choices of {systems or 'every system'}"
+    if args[:1] == ["find-orphan-media"] and apply and yes:
+        return f"the leftover art and videos of {systems or 'every system'}"
     if command == "self-doctor --fix":
         return "old rescue copies of SpinDoctor's settings and downloads that never finished"
     if not apply:
@@ -1391,7 +1486,7 @@ def _stops_at_a_question(line: _ConsoleLine) -> bool:
         return False
     if line.name == "curate":
         return line.given.get("--action") == "delete"
-    return line.name in _ASKS_WITHOUT_YES or line.name == "find-orphan-media"
+    return line.name in _ASKS_WITHOUT_YES
 
 
 def _what_happens(line: _ConsoleLine) -> tuple[str, str]:
@@ -2101,7 +2196,6 @@ class _SpinDoctorGUI:
         # Toplevel) read at construction time.
         self._apply_dark_theme()
 
-        self._ttk_style.configure("Unsafe.TCheckbutton", foreground=_FG_DIMMER)
         # Amber warning text for status labels that need attention without
         # being a hard error (e.g. a stale auto-run task) — style, not a
         # direct `foreground=` constructor kwarg, per the ttk widget rule
@@ -3015,24 +3109,26 @@ class _SpinDoctorGUI:
         self.ttk.Button(row, text="Go", command=move_to, width=4).pack(side="left")
         return goto
 
-    def _sidebar_system_row(self, parent, var, *, all_var=None):
+    def _sidebar_system_row(self, parent, var, *, all_var=None, instead=None):
         """``System: MAME  (change it in the sidebar)`` for a section that follows the sidebar.
 
         *var* is the section's follower var from ``_SYSTEM_FOLLOWERS``.
         With *all_var* (an "All systems" checkbox), the label reads
         "All systems" while it's checked, since the system is then ignored.
+        With *instead*, its text is shown in place of the system unless it is blank.
         """
         row = self.ttk.Frame(parent)
         self.ttk.Label(row, text="System:").pack(side="left")
         shown = var
-        if all_var is not None:
+        if all_var is not None or instead is not None:
             shown = self.tk.StringVar(master=self.root)
 
             def _sync(*_a):
-                shown.set("All systems" if all_var.get() else var.get())
+                shown.set((instead.get() if instead is not None else "All systems" if all_var.get() else "")
+                          or var.get())
 
-            var.trace_add("write", _sync)
-            all_var.trace_add("write", _sync)
+            for watched in filter(None, (var, all_var, instead)):
+                watched.trace_add("write", _sync)
             _sync()
         self.ttk.Label(row, textvariable=shown, font="TkHeadingFont").pack(
             side="left", padx=(6, 0),
@@ -3611,12 +3707,8 @@ class _SpinDoctorGUI:
             follower = getattr(self, var_attr, None)
             if follower is None or follower.get() == system:
                 continue
-            blank_scopes = getattr(self, "_blank_system_scopes", set())
-            if only_blank and var_attr in blank_scopes:
-                continue
             if only_blank and follower.get():
                 continue
-            blank_scopes.discard(var_attr)
             follower.set(system)
             if refresh_attr:
                 try:
@@ -4173,10 +4265,6 @@ class _SpinDoctorGUI:
         file_menu.add_separator()
         file_menu.add_command(
             label="View logs & manifests", command=self._show_log_viewer,
-        )
-        file_menu.add_command(
-            label="Browse HyperSpin themes",
-            command=self._show_theme_browser,
         )
         file_menu.add_separator()
         file_menu.add_command(label="Exit", command=self._on_close)
@@ -7049,11 +7137,8 @@ class _SpinDoctorGUI:
         combos_and_vars = [
             ("_current_system_combo",  "_current_system_var",  None),
             ("_mainmenu_system_combo", "_mainmenu_system_var", None),
-            ("_match_system_combo",    "_match_system_var",    None),
             ("_organize_system_combo", "_organize_system_var", None),
-            ("_madd_system_combo",     "_madd_system_var",     None),
             ("_ovr_system_combo",      "_ovr_system_var",      None),
-            ("_ignore_system_combo",   "_ignore_system_var",   None),
             # _led_system_combo removed — Step 1 is MAME-only, hardcoded in _run_led_generate/_run_led_audit
             ("_lg_system_combo",       "_lg_system_var",       None),
             ("_tools_wheel_combo",     "_tools_wheel_var",     "Toolkit"),
@@ -7075,9 +7160,8 @@ class _SpinDoctorGUI:
             combo = getattr(self, combo_attr, None)
             if combo is None:
                 continue
-            optional_scope = combo_attr in ("_ignore_system_combo", "_match_system_combo")
             offered = [s for s in systems if s.lower() not in left_out.get(combo_attr, ())]
-            combo["values"] = ([""] if optional_scope else []) + _badged(offered)
+            combo["values"] = _badged(offered)
             var = getattr(self, var_attr, None)
             if var is None:
                 continue
@@ -7096,17 +7180,10 @@ class _SpinDoctorGUI:
             # every downstream CLI call always receives the clean system name.
             if combo_attr not in _badge_bound:
                 _badge_bound.add(combo_attr)
-                def _strip_badge(event, _v=var, _attr=var_attr, _optional=optional_scope):
+                def _strip_badge(event, _v=var):
                     val = _v.get()
                     if val.endswith(_NOT_IN_WHEEL_SUFFIX):
                         _v.set(val[:-len(_NOT_IN_WHEEL_SUFFIX)])
-                    if _optional:
-                        scopes = getattr(self, "_blank_system_scopes", set())
-                        self._blank_system_scopes = scopes
-                        if val:
-                            scopes.discard(_attr)
-                        else:
-                            scopes.add(_attr)
                 combo.bind("<<ComboboxSelected>>", _strip_badge, add=True)
 
         self._push_current_system(only_blank=True)
@@ -8357,7 +8434,7 @@ class _SpinDoctorGUI:
 
         self._help_text(
             pc_lf,
-            text="For PC systems only: scan install folders and add missing games and PCLauncher INIs. No game is removed. For ROM-based systems, use Metadata & Media > Sync DB to ROMs.",
+            text="For PC systems only: scan install folders and add missing games and PCLauncher INIs. No game is removed. For ROM-based systems, use New ROMs on Metadata & Media.",
         ).pack(fill="x", padx=6, pady=(4, 2))
 
         self._responsive_label(
@@ -9067,742 +9144,188 @@ class _SpinDoctorGUI:
 
     def _build_metadata_tab(self, parent):
         frame = self.ttk.Frame(parent, padding=12)
-
-        # Shared system field — every command on this tab takes one.
-        sys_row = self.ttk.Frame(frame)
-        sys_row.pack(fill="x", pady=(0, 6))
-        self._meta_system_var = self.tk.StringVar()
-        self._meta_all_var = self.tk.BooleanVar(value=False)
-        self._sidebar_system_row(
-            sys_row, self._meta_system_var, all_var=self._meta_all_var,
-        ).pack(side="left")
-        self.ttk.Checkbutton(
-            sys_row, text="All systems", variable=self._meta_all_var,
-        ).pack(side="left", padx=6)
-
-        # Multi-system selector — for cabinets with 20+ systems where
-        # the user wants to refresh metadata for an arbitrary subset
-        # (often "the 5 systems whose scraper data just got better"),
-        # neither single-pick nor --all is right. The button opens a
-        # multi-select Listbox; on OK the subset is stored and a
-        # "Run fetch-meta on subset" button below chains a per-system
-        # invocation. Empty subset = button hidden, normal single/all
-        # behavior applies.
-        # Restore the last-picked subset from config so cabinet owners
-        # who refresh "the same 5 systems" don't re-check every launch.
-        try:
-            _persisted_subset = list(
-                getattr(load_config(), "gui_meta_subset", []) or []
-            )
-        except Exception:  # noqa: BLE001
-            _persisted_subset = []
-        self._meta_subset: list[str] = _persisted_subset
-        self.ttk.Button(
-            sys_row, text="Pick subset",
-            command=self._pick_meta_subset,
-        ).pack(side="left", padx=(10, 6))
-        self._meta_subset_label_var = self.tk.StringVar(
-            value=(
-                f"{len(self._meta_subset)} system(s) picked"
-                if self._meta_subset else ""
-            )
-        )
-        self.ttk.Label(
-            sys_row, textvariable=self._meta_subset_label_var,
-            foreground=_FG_DIM,
-        ).pack(side="left")
-
-        # ── Per-game & override (Optional) ───────────────────────────────────
-        # Combined game selector + forced scraper IDs, placed before the step
-        # buttons so it's clear this targets every operation below.
-        gameovr_frame = self.ttk.LabelFrame(
-            frame, text="Per-game & override (Optional)",
-        )
-        gameovr_frame.pack(fill="x", pady=(4, 4))
-        self._help_text(
-            gameovr_frame,
-            text="Leave Game blank for all games. To force a match, paste a game ID or full URL from ScreenScraper or TheGamesDB.",
-        ).pack(fill="x", padx=6, pady=(4, 2))
-
-        # Game row — populated automatically when a system is selected.
-        game_row = self.ttk.Frame(gameovr_frame)
-        game_row.pack(fill="x", padx=6, pady=(2, 0))
-        self.ttk.Label(game_row, text="Game (blank = all games)").pack(side="left")
-        self._meta_game_var = self.tk.StringVar()
-        self._meta_game_combo = self.ttk.Combobox(
-            game_row, textvariable=self._meta_game_var,
-            state="normal", width=40,
-        )
-        self._meta_game_combo.pack(side="left", padx=6)
-        self.ttk.Button(
-            game_row, text="✕",
-            command=lambda: self._meta_game_var.set(""),
-            width=2,
-        ).pack(side="left")
-        self._last_game_button(game_row, "_meta_game_combo").pack(side="left", padx=(6, 0))
-        # Populate game list when the system selection changes.
-        self._meta_system_var.trace_add(
-            "write", lambda *_: self._populate_meta_game_list()
-        )
-
-        # Override ID fields.
-        gameovr_form = self.ttk.Frame(gameovr_frame)
-        gameovr_form.pack(fill="x", padx=6, pady=(6, 2))
-        self.ttk.Label(gameovr_form, text="ScreenScraper ID").grid(
-            row=0, column=0, sticky="w", padx=(0, 6), pady=2,
-        )
-        self._gameovr_ss_id_var = self.tk.StringVar()
-        self.ttk.Entry(
-            gameovr_form, textvariable=self._gameovr_ss_id_var, width=18,
-        ).grid(row=0, column=1, sticky="w", pady=2)
-        self.ttk.Label(gameovr_form, text="TheGamesDB ID").grid(
-            row=0, column=2, sticky="w", padx=(16, 6), pady=2,
-        )
-        self._gameovr_tgdb_id_var = self.tk.StringVar()
-        self.ttk.Entry(
-            gameovr_form, textvariable=self._gameovr_tgdb_id_var, width=18,
-        ).grid(row=0, column=3, sticky="w", pady=2)
-        self.ttk.Label(gameovr_form, text="Steam App ID").grid(
-            row=1, column=0, sticky="w", padx=(0, 6), pady=2,
-        )
-        self._gameovr_steam_id_var = self.tk.StringVar()
-        self.ttk.Entry(
-            gameovr_form, textvariable=self._gameovr_steam_id_var, width=40,
-        ).grid(row=1, column=1, columnspan=3, sticky="w", pady=2)
-        self.ttk.Label(
-            gameovr_form,
-            text="← bare ID or full store URL",
-            foreground=_FG_DIMMER,
-        ).grid(row=1, column=4, sticky="w", padx=(6, 0), pady=2)
-
-        # System changes also fire this trace because _populate_meta_game_list
-        # calls _meta_game_var.set(""), which counts as a write.
-        self._meta_game_var.trace_add("write", lambda *_: self._show_saved_ids())
-
-        gameovr_btns = self.ttk.Frame(gameovr_frame)
-        gameovr_btns.pack(anchor="w", padx=6, pady=(4, 2))
-        self.ttk.Button(
-            gameovr_btns, text="Load current override",
-            command=self._load_game_override,
-        ).pack(side="left")
-        self.ttk.Button(
-            gameovr_btns, text="Save override",
-            command=self._save_game_override,
-        ).pack(side="left", padx=6)
-        self.ttk.Button(
-            gameovr_btns, text="Clear override",
-            command=self._clear_game_override,
-        ).pack(side="left")
-
-        # ── Steam media panel ─────────────────────────────────────────────────
-        # One-off per-game tool: paste a Steam store URL or App ID, scan for
-        # available media, pick which video / screenshot / artwork to download.
-        # Only useful for PC/Steam games that SS/TGDB don't cover well.
-        steam_sep = self.ttk.Separator(gameovr_frame, orient="horizontal")
-        steam_sep.pack(fill="x", padx=6, pady=(8, 0))
-
-        steam_hdr = self.ttk.Frame(gameovr_frame)
-        steam_hdr.pack(fill="x", padx=6, pady=(6, 2))
-        self.ttk.Label(
-            steam_hdr,
-            text="Steam media  (optional, PC games only)",
-            font=("", 0, "bold"),
-        ).pack(side="left")
-        self.ttk.Label(
-            steam_hdr,
-            text="— click Find to look up the App ID, or paste a URL and click Scan",
-            foreground=_FG_DIM,
-        ).pack(side="left", padx=(6, 0))
-
-        steam_url_row = self.ttk.Frame(gameovr_frame)
-        steam_url_row.pack(fill="x", padx=6, pady=(2, 4))
-        self.ttk.Label(steam_url_row, text="Steam URL / App ID").pack(side="left")
-        self._steam_url_var = self.tk.StringVar()
-        self.ttk.Entry(
-            steam_url_row, textvariable=self._steam_url_var, width=52,
-        ).pack(side="left", padx=6)
-        self.ttk.Button(
-            steam_url_row, text="Find",
-            command=self._find_steam_app,
-        ).pack(side="left", padx=(0, 4))
-        self.ttk.Button(
-            steam_url_row, text="Scan",
-            command=self._scan_steam,
-        ).pack(side="left")
-        self._steam_store_btn = self.ttk.Button(
-            steam_url_row, text="Store page",
-            state="disabled",
-            command=lambda: self._open_url(self._steam_source_url),
-        )
-        self._steam_store_btn.pack(side="left", padx=(4, 0))
-
-        # Per-type candidate pickers (populated by _scan_steam).
-        steam_pick_frame = self.ttk.Frame(gameovr_frame)
-        steam_pick_frame.pack(fill="x", padx=6, pady=(0, 4))
-        self._steam_cands: dict[str, list] = {}  # filled by _scan_steam
-        # (system, game, App ID) the candidates are for; the fields above can
-        # say something else by the time they are applied.
-        self._steam_target: Optional[tuple[str, str, str]] = None
-        self._steam_request: Optional[object] = None
-        self._steam_pick_vars: dict[str, "tk.StringVar"] = {}  # noqa: F821 - string annotation, runtime is self.tk
-        self._steam_pick_combos: dict[str, "ttk.Combobox"] = {}  # noqa: F821 - string annotation, runtime is self.ttk
-        self._steam_preview_btns: dict[str, "ttk.Button"] = {}  # noqa: F821 - string annotation, runtime is self.ttk
-        self._steam_source_url: str = ""  # Steam store page URL, set by _on_steam_scan_done
-
-        _picker_layout = [
-            ("video",      "Video",      0, 0),
-            ("snap",       "Screenshot", 0, 1),
-            ("background", "Background", 1, 0),
-            ("artwork",    "Artwork",    2, 0),
-            ("wheel",      "Wheel",      2, 1),
-        ]
-        _cb_widths = {"video": 60}
-        for mt, lbl_text, row, col in _picker_layout:
-            self.ttk.Label(steam_pick_frame, text=lbl_text).grid(
-                row=row, column=col * 3, sticky="w",
-                padx=(0 if col == 0 else 12, 4), pady=(0 if row == 0 else 4, 0),
-            )
-            var = self.tk.StringVar(value="— scan first —")
-            cb = self.ttk.Combobox(
-                steam_pick_frame, textvariable=var,
-                state="disabled", width=_cb_widths.get(mt, 30),
-            )
-            cb.grid(row=row, column=col * 3 + 1, sticky="w",
-                    padx=(0, 0), pady=(0 if row == 0 else 4, 0))
-            self._steam_pick_vars[mt] = var
-            self._steam_pick_combos[mt] = cb
-            preview_btn = self.ttk.Button(
-                steam_pick_frame, text="View",
-                state="disabled",
-                command=lambda m=mt: self._preview_steam_candidate(m),
-            )
-            preview_btn.grid(row=row, column=col * 3 + 2, sticky="w",
-                             padx=(4, 0), pady=(0 if row == 0 else 4, 0))
-            self._steam_preview_btns[mt] = preview_btn
-
-        self._steam_overwrite_var = self.tk.BooleanVar(value=False)
-        self._steam_quality_var = self.tk.StringVar(value="Best (1080p)")
-        self._steam_quality_var.trace_add("write", self._on_steam_quality_changed)
-        steam_apply_row = self.ttk.Frame(gameovr_frame)
-        steam_apply_row.pack(anchor="w", padx=6, pady=(2, 8))
-        self.ttk.Button(
-            steam_apply_row, text="Apply selected",
-            command=self._apply_steam_selection,
-        ).pack(side="left")
-        self.ttk.Checkbutton(
-            steam_apply_row, text="Overwrite existing",
-            variable=self._steam_overwrite_var,
-        ).pack(side="left", padx=10)
-        self.ttk.Label(steam_apply_row, text="Quality:").pack(side="left", padx=(10, 2))
-        self.ttk.Combobox(
-            steam_apply_row, textvariable=self._steam_quality_var,
-            values=["Best (1080p)", "720p", "480p", "360p"],
-            state="readonly", width=12,
-        ).pack(side="left")
-
-        # ── Step 1 — Full metadata refresh ───────────────────────────────────
-        full_frame = self.ttk.LabelFrame(
-            frame, text="Full metadata refresh",
-        )
-        full_frame.pack(fill="x", pady=(4, 4))
-        self._help_text(
-            full_frame,
-            text="Adds new ROMs to the database, then downloads game info and media. Stops on the first error; use the sections below to run one step.",
-        ).pack(fill="x", padx=6, pady=(4, 2))
-        full_chain_row = self.ttk.Frame(full_frame)
-        full_chain_row.pack(anchor="w", padx=6, pady=(2, 6))
-        self.ttk.Button(
-            full_chain_row, text="Run full metadata refresh",
-            command=self._run_full_metadata_refresh,
-        ).pack(side="left")
-        self.ttk.Label(
-            full_chain_row,
-            text="  — database sync + game info + media in one click",
-            foreground=_FG_DIM,
-        ).pack(side="left")
-
-        # ── Step 2 — Fetch metadata ──────────────────────────────────────────
-        meta_frame = self.ttk.LabelFrame(frame, text="Fetch metadata")
-        meta_frame.pack(fill="x", pady=(4, 4))
-        # Defaults to True: the GUI cannot drive an interactive `input()`
-        # prompt, so the alternative used to be a frozen subprocess. The
-        # unchecked path now passes --skip-ambiguous instead so ambiguous
-        # matches are logged and surfaced in the next audit pass rather
-        # than hanging the GUI. Hydrated from config so the user's last
-        # choice persists across launches.
-        try:
-            _meta_cfg = load_config()
-            _ab_default = bool(getattr(_meta_cfg, "gui_meta_auto_best", True))
-        except Exception:  # noqa: BLE001
-            _ab_default = True
-        self._meta_auto_best_var = self.tk.BooleanVar(value=_ab_default)
-        self._meta_auto_best_var.trace_add(
-            "write", lambda *_a: self._persist_meta_pref(
-                "gui_meta_auto_best", self._meta_auto_best_var.get(),
-            ),
-        )
-        _meta_ab = self.ttk.Checkbutton(
-            meta_frame, text="Auto-pick best match for ambiguous results",
-            variable=self._meta_auto_best_var,
-        )
-        _meta_ab.pack(anchor="w", padx=6, pady=2)
-        _attach_tooltip(
-            _meta_ab,
-            "When the scraper returns multiple candidates, pick the "
-            "highest-confidence one automatically. Fast for big "
-            "libraries; risks the occasional wrong match — review the "
-            "audit afterward. A best match that looks too different (less "
-            "than 60% alike) is left out and listed, unless ScreenScraper "
-            "has the game under the same file name. Uncheck to leave out "
-            "every game without a sure match: the output lists each one with "
-            "its closest matches and their IDs. To use one, paste its ID at the "
-            "top of this page, save it, and run this again. "
-            "This and the threshold below also decide which game media is "
-            "downloaded for.",
-            self.tk,
-        )
-        # This and Bypass cache are for one run: kept on after a restart, they
-        # replaced edited values and used up the day's lookups unnoticed.
-        self._meta_all_games_var = self.tk.BooleanVar(value=False)
-        _meta_ag = self.ttk.Checkbutton(
-            meta_frame,
-            text="Re-scrape already-complete entries too",
-            variable=self._meta_all_games_var,
-        )
-        _meta_ag.pack(anchor="w", padx=6, pady=2)
-        _attach_tooltip(
-            _meta_ag,
-            "By default only the empty fields of games are filled in. Check "
-            "this to re-scrape every game, overwriting existing metadata "
-            "(useful when scraper data improves). Off again after a restart.",
-            self.tk,
-        )
-        self._meta_no_cache_var = self.tk.BooleanVar(value=False)
-        _meta_nc = self.ttk.Checkbutton(
-            meta_frame,
-            text="Bypass cache — hit the scraper API fresh for every game",
-            variable=self._meta_no_cache_var,
-        )
-        _meta_nc.pack(anchor="w", padx=6, pady=2)
-        _attach_tooltip(
-            _meta_nc,
-            "Bypass the local metadata cache for this run. Slower and "
-            "uses more API quota; use when you suspect the cache holds "
-            "stale data from a scraper outage. The new answers are saved, so "
-            "later runs use them. Off again after a restart.",
-            self.tk,
-        )
-        # Source + threshold inputs sit in their own row so the
-        # checkbox column above doesn't get visually crowded.
-        meta_opts_row = self.ttk.Frame(meta_frame)
-        meta_opts_row.pack(fill="x", padx=6, pady=2)
-        self.ttk.Label(meta_opts_row, text="Source").pack(side="left")
-        self._meta_source_var = self._source_var()
-        self.ttk.Combobox(
-            meta_opts_row, textvariable=self._meta_source_var,
-            values=list(_SOURCE_CHOICES),
-            state="readonly", width=24,
-        ).pack(side="left", padx=6)
-        self.ttk.Label(meta_opts_row, text="Threshold").pack(
-            side="left", padx=(10, 0),
-        )
-        self._meta_threshold_var = self.tk.StringVar(value="")
-        self.ttk.Entry(
-            meta_opts_row, textvariable=self._meta_threshold_var, width=6,
-        ).pack(side="left", padx=6)
-        self.ttk.Label(
-            meta_opts_row,
-            text="(0.0–1.0, blank = config default)",
-            foreground=_FG_DIMMER,
-        ).pack(side="left")
-        meta_run_row = self.ttk.Frame(meta_frame)
-        meta_run_row.pack(anchor="w", padx=6, pady=(4, 6))
-        self.ttk.Button(
-            meta_run_row, text="Download game info",
-            command=self._run_fetch_meta,
-        ).pack(side="left")
-        self.ttk.Button(
-            meta_run_row, text="Download for selected systems",
-            command=self._run_fetch_meta_subset,
-        ).pack(side="left", padx=6)
-
-        # ── fetch-media ──────────────────────────────────────────────────────
-        media_frame = self.ttk.LabelFrame(frame, text="Fetch media")
-        media_frame.pack(fill="x", pady=(4, 4))
-        self.ttk.Label(
-            media_frame,
-            text="Media types to fetch (check none to fetch all of them, and artwork):",
-            foreground=_FG_DIM,
-        ).pack(anchor="w", padx=6, pady=(4, 2))
-        types_grid = self.ttk.Frame(media_frame)
-        types_grid.pack(anchor="w", padx=6, pady=(0, 2))
-        _MEDIA_TYPES = [
-            "wheel", "background", "snap", "video",
-            "trailer", "title", "theme", "fade", "sound",
-        ]
-        _MEDIA_DEFAULTS = {"wheel", "background"}
-        self._meta_type_vars: dict[str, "tk_mod.BooleanVar"] = {}  # noqa: F821 - string annotation, runtime is self.tk.BooleanVar
-        for col, mtype in enumerate(_MEDIA_TYPES):
-            var = self.tk.BooleanVar(value=(mtype in _MEDIA_DEFAULTS))
-            self._meta_type_vars[mtype] = var
-            self.ttk.Checkbutton(
-                types_grid, text=mtype, variable=var,
-            ).grid(row=0, column=col, sticky="w", padx=(0, 8))
-        media_opts_row = self.ttk.Frame(media_frame)
-        media_opts_row.pack(fill="x", padx=6, pady=2)
-        self.ttk.Label(media_opts_row, text="Source").pack(side="left")
-        self._media_source_var = self._source_var()
-        self.ttk.Combobox(
-            media_opts_row, textvariable=self._media_source_var,
-            values=list(_SOURCE_CHOICES),
-            state="readonly", width=24,
-        ).pack(side="left", padx=6)
-        self._meta_overwrite_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(
-            media_frame, text="Overwrite existing files",
-            variable=self._meta_overwrite_var,
-        ).pack(anchor="w", padx=6, pady=2)
-        self.ttk.Button(
-            media_frame, text="Download media files",
-            command=self._run_fetch_media,
-        ).pack(anchor="w", padx=6, pady=(4, 6))
-
-        # ── media-scan ───────────────────────────────────────────────────────
-        scan_frame = self.ttk.LabelFrame(frame, text="Scan a local media folder")
-        scan_frame.pack(fill="x", pady=(4, 4))
-        scan_row = self.ttk.Frame(scan_frame)
-        scan_row.pack(fill="x", padx=6, pady=2)
-        self.ttk.Label(scan_row, text="Source folder").pack(side="left")
-        self._meta_scan_dir_var = self.tk.StringVar()
-        self.ttk.Entry(
-            scan_row, textvariable=self._meta_scan_dir_var,
-        ).pack(side="left", fill="x", expand=True, padx=6)
-        self.ttk.Button(
-            scan_row, text="Browse",
-            command=lambda: self._browse_backup_dir(
-                self._meta_scan_dir_var, "Pick media folder to scan",
-            ),
-        ).pack(side="left")
-        self.ttk.Label(scan_row, text="Action").pack(side="left", padx=(10, 0))
-        self._meta_scan_action_var = self.tk.StringVar(value="copy")
-        self.ttk.Combobox(
-            scan_row, textvariable=self._meta_scan_action_var,
-            values=["copy", "move", "link"],
-            state="readonly", width=8,
-        ).pack(side="left", padx=4)
-        self._meta_scan_overwrite_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(
-            scan_frame,
-            text="Overwrite existing files",
-            variable=self._meta_scan_overwrite_var,
-        ).pack(anchor="w", padx=6, pady=2)
-        self.ttk.Button(
-            scan_frame, text="Import local media",
-            command=self._run_media_scan,
-        ).pack(anchor="w", padx=6, pady=(4, 6))
-
-        # ── update-db ────────────────────────────────────────────────────────
-        db_frame = self.ttk.LabelFrame(frame, text="Sync database to ROMs")
-        db_frame.pack(fill="x", pady=(4, 4))
-        self._meta_remove_orphans_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(
-            db_frame, text="Remove database entries that have no matching ROM",
-            variable=self._meta_remove_orphans_var,
-        ).pack(anchor="w", padx=6, pady=2)
-        self._meta_strip_variant_var = self.tk.BooleanVar(
-            value=bool(load_config().strip_variant_tags_in_display_name))
-        self.ttk.Checkbutton(
-            db_frame, text="Strip region/version tags from display names",
-            variable=self._meta_strip_variant_var,
-        ).pack(anchor="w", padx=6, pady=2)
-        self._generate_overwrite_global_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(
-            db_frame,
-            text="Overwrite RocketLauncher global emulator config",
-            variable=self._generate_overwrite_global_var,
-        ).pack(anchor="w", padx=6, pady=2)
-        btn_row = self.ttk.Frame(db_frame)
-        btn_row.pack(anchor="w", padx=6, pady=(4, 6))
-        self.ttk.Button(
-            btn_row, text="Sync database to ROMs",
-            command=self._run_update_db,
-        ).pack(side="left")
-        self.ttk.Button(
-            btn_row, text="Update RocketLauncher INIs",
-            command=self._run_rl_ini_update,
-        ).pack(side="left", padx=6)
-        self._sidecar_meta_restore_db_from_backup_btn = self.ttk.Button(
-            btn_row, text="Restore DB backup",
-            command=self._meta_restore_db_from_backup,
-        )
-        self._sidecar_meta_restore_db_from_backup_btn.pack(side="left", padx=(18, 0))
-        self._sidecar_restore_buttons = getattr(self, "_sidecar_restore_buttons", [])
-        self._sidecar_restore_buttons.append(self._sidecar_meta_restore_db_from_backup_btn)
-        self._sidecar_meta_restore_rl_ini_from_backup_btn = self.ttk.Button(
-            btn_row, text="Restore RL INI backup",
-            command=self._meta_restore_rl_ini_from_backup,
-        )
-        self._sidecar_meta_restore_rl_ini_from_backup_btn.pack(side="left", padx=6)
-        self._sidecar_restore_buttons = getattr(self, "_sidecar_restore_buttons", [])
-        self._sidecar_restore_buttons.append(self._sidecar_meta_restore_rl_ini_from_backup_btn)
-
-        # ── batch-edit ───────────────────────────────────────────────────────
-        # Minimal exposure of the batch-edit CLI command — one filter,
-        # one set clause, optional CSV report path. Power users with
-        # multiple filters / sets can still drop into Custom Command.
-        be_frame = self.ttk.LabelFrame(frame, text="Batch edit metadata")
-        be_frame.pack(fill="x", pady=(4, 4))
-        self._help_text(
-            be_frame,
-            text="Bulk-edit fields for the selected system, or for every one with All systems on. Examples: filter year=1980-1989 and set genre=Action; filter missing=rating and set rating=3. Leave Set blank to list the games that match, and nothing changes.",
-        ).pack(fill="x", padx=6, pady=(4, 2))
-
-        be_grid = self.ttk.Frame(be_frame)
-        be_grid.pack(fill="x", padx=6, pady=(0, 4))
-        self.ttk.Label(be_grid, text="Filter (e.g. genre=Action)").grid(
-            row=0, column=0, sticky="w", pady=2
-        )
-        self._batch_edit_filter_var = self.tk.StringVar()
-        self.ttk.Entry(
-            be_grid, textvariable=self._batch_edit_filter_var, width=40,
-        ).grid(row=0, column=1, sticky="ew", padx=6, pady=2)
-
-        self.ttk.Label(be_grid, text="Set (e.g. rating=5)").grid(
-            row=1, column=0, sticky="w", pady=2
-        )
-        self._batch_edit_set_var = self.tk.StringVar()
-        self.ttk.Entry(
-            be_grid, textvariable=self._batch_edit_set_var, width=40,
-        ).grid(row=1, column=1, sticky="ew", padx=6, pady=2)
-
-        self.ttk.Label(be_grid, text="Report CSV (optional path)").grid(
-            row=2, column=0, sticky="w", pady=2
-        )
-        self._batch_edit_report_var = self.tk.StringVar()
-        self.ttk.Entry(
-            be_grid, textvariable=self._batch_edit_report_var, width=40,
-        ).grid(row=2, column=1, sticky="ew", padx=6, pady=2)
-        be_grid.columnconfigure(1, weight=1)
-
-        self.ttk.Button(
-            be_frame, text="Run bulk edit",
-            command=self._run_batch_edit,
-        ).pack(anchor="w", padx=6, pady=(2, 6))
-
-        # ── media-add ────────────────────────────────────────────────────────
-        # `media-add` registers ONE local file (wheel/snap/trailer/etc.)
-        # for ONE game by copying it into the correct HyperSpin Media
-        # folder. Common workflow: user grabs a trailer manually, or
-        # repairs a missing wheel — they shouldn't have to drop to the
-        # terminal for a one-shot media file.
-        madd_frame = self.ttk.LabelFrame(frame, text="Add one local media file")
-        madd_frame.pack(fill="x", pady=(4, 4))
-        self._responsive_label(
-            madd_frame,
-            text="Copies one file into HyperSpin media. Turn on Apply changes to write; without it, you see what would happen. Move also removes the source.",
-        ).pack(fill="x", padx=6, pady=(2, 4))
-
-        madd_row1 = self.ttk.Frame(madd_frame)
-        madd_row1.pack(fill="x", padx=6, pady=2)
-        self.ttk.Label(madd_row1, text="System").pack(side="left")
-        self._madd_system_var = self.tk.StringVar()
-        self._madd_system_combo = self.ttk.Combobox(
-            madd_row1, textvariable=self._madd_system_var,
-            state="readonly", width=22,
-        )
-        self._madd_system_combo.pack(side="left", padx=6)
-        self._madd_system_combo.bind(
-            "<<ComboboxSelected>>", lambda _e: self._refresh_madd_games(),
-        )
-        self.ttk.Label(madd_row1, text="Game").pack(side="left", padx=(8, 0))
-        self._madd_game_var = self.tk.StringVar()
-        self._madd_game_combo = self.ttk.Combobox(
-            madd_row1, textvariable=self._madd_game_var,
-            state="readonly", width=20,
-        )
-        self._madd_game_combo.pack(side="left", padx=6)
-        self.ttk.Button(
-            madd_row1, text="↻", width=3,
-            command=self._refresh_madd_games,
-        ).pack(side="left")
-        self.ttk.Label(madd_row1, text="Type").pack(side="left", padx=(8, 0))
-        self._madd_type_var = self.tk.StringVar(value="wheel")
-        self.ttk.Combobox(
-            madd_row1, textvariable=self._madd_type_var,
-            values=["wheel", "background", "artwork", "title", "snap",
-                    "fade", "video", "trailer", "sound", "theme"],
-            state="readonly", width=10,
-        ).pack(side="left", padx=6)
-
-        madd_row2 = self.ttk.Frame(madd_frame)
-        madd_row2.pack(fill="x", padx=6, pady=2)
-        self.ttk.Label(madd_row2, text="File").pack(side="left")
-        self._madd_file_var = self.tk.StringVar()
-        self.ttk.Entry(
-            madd_row2, textvariable=self._madd_file_var,
-        ).pack(side="left", fill="x", expand=True, padx=6)
-        self.ttk.Button(
-            madd_row2, text="Browse",
-            command=self._browse_media_file,
-        ).pack(side="left")
-
-        madd_opts = self.ttk.Frame(madd_frame)
-        madd_opts.pack(fill="x", padx=6, pady=2)
-        self._madd_move_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(
-            madd_opts, text="Move (remove source after copy)",
-            variable=self._madd_move_var,
-        ).pack(side="left")
-        self._madd_overwrite_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(
-            madd_opts, text="Overwrite if target exists",
-            variable=self._madd_overwrite_var,
-        ).pack(side="left", padx=10)
-
-        madd_btns = self.ttk.Frame(madd_frame)
-        madd_btns.pack(anchor="w", padx=6, pady=(4, 6))
-        self.ttk.Button(
-            madd_btns, text="Add media file",
-            command=self._run_media_add,
-        ).pack(side="left")
-
-        # ── Fill theme zips ────────────────────────────────────────────────────
-        fill_frame = self.ttk.LabelFrame(frame, text="Fill theme zips")
-        fill_frame.pack(fill="x", pady=(4, 4))
-        self._help_text(
-            fill_frame,
-            text="Install blank themes that play each video as large as the screen allows, in its own shape (sized for HyperSpin's [Resolution]). Fill missing game themes adds one per video; Fill console default theme provides the fallback. Existing themes are preserved. Turn on Apply changes to write.",
-        ).pack(fill="x", padx=6, pady=(4, 4))
-        fill_btns = self.ttk.Frame(fill_frame)
-        fill_btns.pack(anchor="w", padx=6, pady=(0, 6))
-        self.ttk.Button(
-            fill_btns, text="Fill missing game themes",
-            command=self._run_theme_fill,
-        ).pack(side="left")
-        self.ttk.Button(
-            fill_btns, text="Fill console default theme",
-            command=self._run_theme_default,
-        ).pack(side="left", padx=(8, 0))
-
+        self._build_meta_scope(frame)
+        self._build_meta_fetch(frame)
+        for build in (self._build_meta_fix, self._build_meta_import, self._build_meta_edit,
+                      self._build_meta_themes, self._build_meta_backups):
+            build(frame)
+        self._meta_scope_changed()
+        self._when_shown("Metadata & Media", self._refresh_meta_lists)
         return frame
 
-    def _browse_media_file(self) -> None:
-        path = self.filedialog.askopenfilename(
-            title="Pick a media file",
-            initialdir=str(Path.home()),
-            filetypes=[("All files", "*.*")],
-        )
-        if path:
-            self._madd_file_var.set(str(Path(path)))
+    def _build_meta_scope(self, frame) -> None:
+        """Which systems, and which game, the page works on."""
+        self._meta_system_var = self.tk.StringVar()
+        self._meta_game_var = self.tk.StringVar()
+        self._meta_scope_var = self.tk.StringVar(value="this")
+        self._meta_instead_var = self.tk.StringVar()
+        try:
+            self._meta_subset = list(load_config().gui_meta_subset or [])
+        except Exception:  # noqa: BLE001 - a broken config is reported by the run
+            self._meta_subset = []
 
-    def _run_media_add(self) -> None:
-        sys_ = self._madd_system_var.get().strip()
-        game = self._madd_game_var.get().strip()
-        path = self._madd_file_var.get().strip()
-        if not (sys_ and game and path):
-            self._flash_validation("Pick a system, select a game, and pick a file.")
-            return
-        if not Path(path).exists():
-            self._flash_validation(f"File not found: {path}")
-            return
-        args = [
-            "media-add",
-            "--system", sys_,
-            "--game", game,
-            "--type", self._madd_type_var.get(),
-            "--file", path,
-        ]
-        if self._madd_move_var.get():
-            args.append("--move")
-        if self._madd_overwrite_var.get():
-            args.append("--overwrite")
-        if self._global_apply_var.get():
-            args.append("--apply")
-        self._run_cli("spindoctor", args)
+        row = self.ttk.Frame(frame)
+        row.pack(fill="x")
+        self._sidebar_system_row(row, self._meta_system_var, instead=self._meta_instead_var).pack(side="left")
+        for value, text, command in (("this", "This one", ""), ("chosen", "Chosen…", self._pick_meta_subset),
+                                     ("all", "All systems", "")):
+            button = self.ttk.Radiobutton(
+                row, text=text, value=value, variable=self._meta_scope_var, command=command)
+            button.pack(side="left", padx=(12, 0))
+            if value == "chosen":
+                self._meta_chosen_btn = button
 
-    def _confirm_covers_more(self, action: str, sys_args: list[str]) -> bool:
-        """Whether to go on with *action*, which can't be limited to one game.
+        game_row = self.ttk.Frame(frame)
+        game_row.pack(fill="x", pady=(6, 6))
+        self.ttk.Label(game_row, text="Game (empty: all games)").pack(side="left")
+        self._meta_game_combo = self.ttk.Combobox(
+            game_row, textvariable=self._meta_game_var, state="normal", width=36)
+        self._meta_game_combo.pack(side="left", padx=6)
+        self.ttk.Button(game_row, text="Clear", command=lambda: self._meta_game_var.set("")).pack(side="left")
+        self._last_game_button(game_row, "_meta_game_combo").pack(side="left", padx=(6, 0))
 
-        Asks when a game is picked and Apply changes is on.
-        """
-        game_args = self._meta_game_args()
-        if not (game_args and self._global_apply_var.get()):
-            return True
-        scope = "every system" if sys_args == ["--all"] else f"all of {sys_args[1]}"
-        return self.messagebox.askyesno(
-            f"{action}?",
-            f"{action} can't be limited to one game: it covers {scope}, "
-            f"not only {game_args[1]}.\n\nContinue?",
-        )
+        self._meta_system_var.trace_add("write", lambda *_: self._populate_meta_game_list())
+        self._meta_scope_var.trace_add("write", lambda *_: self._meta_scope_changed())
+        self._meta_game_var.trace_add("write", lambda *_: self._meta_game_changed())
 
-    def _run_theme_fill(self) -> None:
-        sys_args = self._meta_system_args()
-        if sys_args is None or not self._confirm_covers_more("Fill missing game themes", sys_args):
-            return
-        args = ["theme-fill"] + sys_args
-        if self._global_verbose_var.get():
-            args.append("--verbose")
-        if self._global_apply_var.get():
-            args.append("--apply")
-        self._run_cli("spindoctor", args)
+    def _build_meta_fetch(self, frame) -> None:
+        box = self.ttk.LabelFrame(frame, text="Get what's missing", padding=(8, 4, 8, 6))
+        box.pack(fill="x")
+        what = self.ttk.Frame(box)
+        what.pack(fill="x", pady=2)
+        self._meta_new_roms_var = self.tk.BooleanVar(value=True)
+        self._meta_info_var = self.tk.BooleanVar(value=True)
+        self._meta_media_var = self.tk.BooleanVar(value=True)
+        for text, var, tip in (
+            ("New ROMs", self._meta_new_roms_var,
+             "Adds ROMs that aren't in the database yet. They go first, so the same run finds info and media for them."),
+            ("Game info", self._meta_info_var, "Fills in the maker, year, genre, rating, and number of players."),
+            ("Media:", self._meta_media_var, "Downloads the kinds of artwork, videos, and sounds checked below."),
+        ):
+            button = self.ttk.Checkbutton(what, text=text, variable=var)
+            button.pack(side="left", padx=(0, 14))
+            _attach_tooltip(button, tip, self.tk)
 
-    def _run_theme_default(self) -> None:
-        sys_args = self._meta_system_args()
-        if sys_args is None or not self._confirm_covers_more("Fill console default theme", sys_args):
-            return
-        args = ["theme-fill", "--default"] + sys_args
-        if self._global_verbose_var.get():
-            args.append("--verbose")
-        if self._global_apply_var.get():
-            args.append("--apply")
-        self._run_cli("spindoctor", args)
+        self._meta_type_vars: dict = {}
+        self._meta_type_buttons = []
+        rows = []
+        for kinds in (_META_KINDS[:4], _META_KINDS[4:]):
+            row = self.ttk.Frame(box)
+            rows.append(row)
+            for kind in kinds:
+                var = self._meta_type_vars[kind] = self.tk.BooleanVar(value=kind in ("wheel", "background"))
+                button = self.ttk.Checkbutton(row, text=kind, variable=var)
+                button.pack(side="left", padx=(0, 10))
+                self._meta_type_buttons.append(button)
+        rows[0].pack(fill="x", padx=(18, 0))
 
-    def _run_batch_edit(self) -> None:
-        sys_args = self._meta_system_args()
-        if sys_args is None:
-            return
-        filter_clause = self._batch_edit_filter_var.get().strip()
-        set_clause = self._batch_edit_set_var.get().strip()
-        report = self._batch_edit_report_var.get().strip()
-        if not filter_clause and not set_clause and not report:
-            self._flash_validation(
-                "Provide at least one of: filter clause, set clause, "
-                "or report path."
-            )
-            return
-        game_args = self._meta_game_args()
-        applying = self._global_apply_var.get()
-        if not self._one_game_fits(sys_args, game_args):
-            return
-        if applying and set_clause and sys_args == ["--all"]:
-            which = f"every game that matches {filter_clause}" if filter_clause else "every game"
-            if not self.messagebox.askyesno(
-                "Edit games of every system?",
-                f"All systems is on, so this sets {set_clause} for {which}, on "
-                f"{self._systems_text(self._systems_to_scrape(load_config()))}.\n\nContinue?",
-            ):
-                return
-        elif applying and set_clause and not filter_clause and not game_args:
-            system = sys_args[1]
-            try:
-                count = f"all {len(load_database(system, load_config().databases_dir).games())} games"
-            except (OSError, ValueError):   # the run says what is wrong with it
-                count = "every game"
-            if not self.messagebox.askyesno(
-                "Edit every game?",
-                f"The filter is empty, so this sets {set_clause} for {count} of {system}.\n\nContinue?",
-            ):
-                return
-        args = ["batch-edit", *sys_args, *game_args]
-        if filter_clause:
-            args += ["--filter", filter_clause]
-        if set_clause:
-            args += ["--set", set_clause]
-        if report:
-            args += ["--report", report]
-        if applying:
-            args.append("--apply")
-        self._run_cli("spindoctor", args)
+        def show_more() -> None:
+            shown = bool(rows[1].winfo_manager())
+            if shown:
+                rows[1].pack_forget()
+            else:
+                rows[1].pack(fill="x", padx=(18, 0), after=rows[0])
+            more.configure(text="More" if shown else "Fewer")
+
+        more = self.ttk.Button(rows[0], text="More", command=show_more)
+        more._spindoctor_fills_a_box = True
+        more.pack(side="left", padx=(4, 0))
+
+        how = self.ttk.Frame(box)
+        how.pack(fill="x", pady=(6, 2))
+        self.ttk.Label(how, text="From").pack(side="left")
+        self._meta_source_var = self._source_var()
+        source = self.ttk.Combobox(how, textvariable=self._meta_source_var, state="readonly", width=35,
+                                   values=[label for label, _value in _SOURCE_CHOICES])
+        source.pack(side="left", padx=(6, 16))
+        _attach_tooltip(
+            source, "Automatic asks ScreenScraper first, and TheGamesDB for what it doesn't have. With one login "
+            "in Setup, it asks that one only. LaunchBox needs its database: see Databases and backups.", self.tk)
+        self.ttk.Label(how, text="Unsure match").pack(side="left")
+        try:
+            take_best = bool(load_config().gui_meta_auto_best)
+        except Exception:  # noqa: BLE001
+            take_best = True
+        self._meta_unsure_var = self.tk.StringVar(value=_UNSURE_TAKE_BEST if take_best else _UNSURE_LEAVE_OUT)
+        self._meta_unsure_var.trace_add("write", lambda *_a: self._persist_meta_pref(
+            "gui_meta_auto_best", self._meta_unsure_var.get() == _UNSURE_TAKE_BEST))
+        unsure = self.ttk.Combobox(how, textvariable=self._meta_unsure_var, state="readonly", width=16,
+                                   values=[_UNSURE_LEAVE_OUT, _UNSURE_TAKE_BEST])
+        unsure.pack(side="left", padx=6)
+        _attach_tooltip(
+            unsure, "What to do with a game when no online game clearly matches it. Take the best uses the closest "
+            "one if it is at least 60% alike. Leave it out lists the game with its closest matches: pick the right "
+            "one in Fix one game.", self.tk)
+
+        go = self.ttk.Frame(box)
+        go.pack(fill="x", pady=(8, 2))
+        self._meta_go_btn = self.ttk.Button(
+            go, text="Get what's missing", style="Main.TButton", command=self._run_get_missing)
+        self._meta_go_btn.pack(side="left")
+        self.ttk.Button(go, text="Show what's missing", command=self._show_missing).pack(side="left", padx=(6, 10))
+        self._meta_line = self._responsive_label(go, text="")
+        self._meta_line.configure(style="Dim.TLabel")
+        self._meta_line.pack(side="left", fill="x", expand=True)
+
+        more_fold = Fold(self, box, "More options",
+                         hint="replace info or media, ask the sources again, remove games with no ROM")
+        more_fold.frame.pack(fill="x")
+        self._build_meta_options(more_fold.body)
+
+        for var in (self._meta_info_var, self._meta_media_var, self._meta_new_roms_var, *self._meta_type_vars.values()):
+            var.trace_add("write", lambda *_a: self._show_meta_line())
+
+    def _build_meta_options(self, body) -> None:
+        self._meta_all_games_var = self.tk.BooleanVar(value=False)
+        self._meta_overwrite_var = self.tk.BooleanVar(value=False)
+        self._meta_no_cache_var = self.tk.BooleanVar(value=False)
+        self._meta_remove_orphans_var = self.tk.BooleanVar(value=False)
+        self._meta_strip_variant_var = self.tk.BooleanVar(
+            value=bool(load_config().strip_variant_tags_in_display_name))
+        self._meta_threshold_var = self.tk.StringVar(value="")
+        self._responsive_label(
+            body, text="These count for one run with Apply changes on, and then go back to how they were.",
+        ).pack(fill="x", pady=(0, 2))
+        for text, var in (
+            ("Replace info that is filled in", self._meta_all_games_var),
+            ("Replace media that is there", self._meta_overwrite_var),
+            ("Ask the sources again, instead of using their saved answers", self._meta_no_cache_var),
+            ("Remove games with no ROM from the database", self._meta_remove_orphans_var),
+            ("Leave region and version tags out of the names of new games", self._meta_strip_variant_var),
+        ):
+            self.ttk.Checkbutton(body, text=text, variable=var).pack(anchor="w", pady=1)
+            var.trace_add("write", lambda *_a: self._show_meta_line())
+        row = self.ttk.Frame(body)
+        row.pack(fill="x", pady=(4, 0))
+        self.ttk.Label(row, text="A match is sure from").pack(side="left")
+        entry = self.ttk.Entry(row, textvariable=self._meta_threshold_var, width=6)
+        entry.pack(side="left", padx=6)
+        entry.bind("<Return>", lambda _e: self._run_get_missing())
+        self.ttk.Label(row, text="(0 to 1; empty: as in the settings file)", style="Dim.TLabel").pack(side="left")
+
+    # ── which systems and which game ──────────────────────────────────────────
+
+    def _meta_scope_changed(self) -> None:
+        """One game is of one system, so choosing several clears it."""
+        scope = self._meta_scope_var.get()
+        if scope != "this" and self._meta_game_var.get():
+            self._meta_game_var.set("")
+        count = len(self._meta_subset)
+        self._meta_instead_var.set({"all": "All systems", "chosen": f"{count} chosen"}.get(scope, ""))
+        self._meta_chosen_btn.configure(text=f"Chosen ({count})…" if count else "Chosen…")
+        self._show_meta_line()
+
+    def _meta_game_changed(self) -> None:
+        if self._meta_game_var.get().strip() and self._meta_scope_var.get() != "this":
+            self._meta_scope_var.set("this")
+        self._show_saved_ids()
+        self._show_meta_line()
+
+    def _pick_meta_game(self, game: str) -> None:
+        """As if *game* was picked in the Game box."""
+        self._meta_game_var.set(game)
+        self._meta_game_combo.event_generate("<<ComboboxSelected>>")
+        self._meta_fix_fold.open()
 
     def _populate_meta_game_list(self) -> None:
         """Clear the previous system's game selection and refill suggestions."""
@@ -9810,38 +9333,582 @@ class _SpinDoctorGUI:
             self._meta_system_var.get().strip(),
             self._meta_game_combo, self._meta_game_var, select_first=False,
         )
+        self._show_meta_line()
+        self._refresh_meta_lists()
 
-    def _meta_system_args(self) -> Optional[list[str]]:
-        """Return the `--system X` or `--all` argv tail, or None on error."""
-        if self._meta_all_var.get():
-            return ["--all"]
+    def _meta_scopes(self) -> Optional[list[list[str]]]:
+        """The ``--system X`` or ``--all`` of each command a run needs, or None
+        and a message when nothing is picked."""
+        scope = self._meta_scope_var.get()
+        if scope == "all":
+            return [["--all"]]
+        if scope == "chosen":
+            # One saved by an earlier version can name merged wheels, which have no games of their own.
+            from ._wheels import systems_with_games
+
+            systems = systems_with_games(load_config(), self._meta_subset)
+            if not systems:
+                self._flash_validation("None of the chosen systems has games of its own. Click Chosen… and pick some.")
+                return None
+            if systems != self._meta_subset:
+                self._meta_subset = systems
+                self._meta_scope_changed()      # the line counted them too
+            return [["--system", name] for name in systems]
         system = self._meta_system_var.get().strip()
         if not system:
-            self._flash_validation(
-                "Pick a system in the sidebar or check All systems."
-            )
+            self._flash_validation("Pick a system in the sidebar, or click All systems.")
             return None
-        return ["--system", system]
+        return [["--system", system]]
 
     def _meta_game_args(self) -> list[str]:
         """Return `["--game", name]` if a single game is selected, else []."""
         game = self._meta_game_var.get().strip()
         return ["--game", game] if game else []
 
-    def _gameovr_selection(self) -> Optional[tuple[str, str]]:
-        """Return (system, game) from the shared header, or None + a warning.
+    def _meta_covers(self, *, one_game: bool = True) -> str:
+        """What a run covers, in words. Without *one_game*, for the sections that
+        can't be limited to the picked game."""
+        scope, game = self._meta_scope_var.get(), self._meta_game_var.get().strip()
+        system = self._meta_system_var.get().strip() or "No system"
+        if scope == "this" and game and one_game:
+            return f"{game} on {system}"
+        count = len(self._meta_subset)
+        where = {"all": "All systems", "chosen": _number_of(count, "chosen system")}.get(scope, system)
+        return f"{where}, all games"
 
-        Per-game overrides need both — a blank Game means "all games",
-        which doesn't make sense for a single-game ID override.
+    def _show_meta_line(self) -> None:
+        """Say beside each button what the next run covers, and what it replaces."""
+        if getattr(self, "_meta_edit_line", None) is None:
+            return          # the page is being built
+        replaces = [what for what, on in (
+            ("info", self._meta_info_var.get() and self._meta_all_games_var.get()),
+            ("media", self._meta_media_var.get() and self._meta_overwrite_var.get())) if on]
+        said = [f"{self._meta_covers()}.",
+                f"Replaces {' and '.join(replaces)} you have." if replaces else "Nothing you have is replaced."]
+        if self._meta_no_cache_var.get():
+            said.append("Asks the sources again.")
+        if self._meta_remove_orphans_var.get():
+            said.append("Removes games with no ROM.")
+        self._meta_line.configure(
+            text=" ".join(said), style="Warn.TLabel" if replaces or self._meta_remove_orphans_var.get() else "Dim.TLabel")
+        for button in self._meta_type_buttons:
+            button.state(["!disabled" if self._meta_media_var.get() else "disabled"])
+        game = self._meta_game_var.get().strip()
+        every = self._meta_covers(one_game=False)
+        self._meta_import_line.configure(
+            text=f"A folder: {every}. One file: {self._meta_covers() if game else 'pick its game at the top'}.")
+        self._meta_edit_line.configure(text=f"{self._meta_covers()}.")
+        self._meta_themes_line.configure(text=f"{every}. Themes you have stay.")
+        system = self._meta_system_var.get().strip() or "the system in the sidebar"
+        self._meta_backups_line.configure(text=f"Put an earlier copy back, for {system}:")
+        self._meta_fix_line.configure(
+            text=f"{self._meta_covers()}." if game else "Pick a game at the top of the page first.")
+
+    def _pick_meta_subset(self) -> None:
+        """Choose the systems of a run. Cancel goes back to what was picked before."""
+        try:
+            systems = self._systems_to_scrape(load_config())
+        except Exception as exc:  # noqa: BLE001 - surface in dialog
+            self._report_action_error("systems list", "Could not list systems", str(exc))
+            systems = []
+        else:
+            if not systems:
+                self._flash_validation("No systems found. Set your folders in Setup first.")
+        if not systems:
+            self._meta_scope_var.set("this")
+            return
+
+        win = self.tk.Toplevel(self.root)
+        win.title("Choose systems")
+        win.transient(self.root)
+        self._fit_geometry(win, 520, 520)
+        try:
+            win.grab_set()
+        except Exception:  # noqa: BLE001
+            pass
+        self.ttk.Label(
+            win, padding=(12, 8, 12, 4), justify="left", wraplength=self._px(490),
+            text="The run does these systems one after another, and stops at the first one that fails.",
+        ).pack(anchor="w")
+        table = Table(self, win, [("system", "System", 220, True)], height=14, selectmode="extended", checks=True)
+        btns = self.ttk.Frame(win, padding=(12, 4, 12, 12))
+        btns.pack(side="bottom", fill="x")
+        table.frame.pack(fill="both", expand=True, padx=12, pady=4)
+        table.fill([(name, (name,)) for name in systems], checked=self._meta_subset)
+
+        def check_all(on: bool) -> None:
+            for name in systems:
+                table.set_checked(name, on)
+
+        def done() -> None:
+            picks = table.checked()
+            if not picks:
+                self._flash_validation("Check at least one system.")
+                return
+            self._meta_subset = picks
+            self._persist_meta_pref("gui_meta_subset", list(picks))
+            win.destroy()
+            self._meta_scope_changed()
+
+        def closed(event) -> None:
+            if event.widget is win and not self._meta_subset:
+                self._meta_scope_var.set("this")
+
+        win.bind("<Destroy>", closed, add="+")
+        self.ttk.Button(btns, text="All", command=lambda: check_all(True)).pack(side="left")
+        self.ttk.Button(btns, text="None", command=lambda: check_all(False)).pack(side="left", padx=6)
+        self.ttk.Button(btns, text="Cancel", command=win.destroy).pack(side="right")
+        self.ttk.Button(btns, text="Use these", style="Main.TButton", command=done).pack(side="right", padx=6)
+        table.tree.focus_set()
+
+    @staticmethod
+    def _systems_to_scrape(cfg) -> list[str]:
+        """The systems ``fetch-meta --all`` covers."""
+        from ._wheels import systems_with_games
+
+        return systems_with_games(cfg, get_systems(cfg))
+
+    @staticmethod
+    def _systems_text(systems: list[str]) -> str:
+        return f"{len(systems)} system{'s' if len(systems) != 1 else ''}: {', '.join(systems[:10])}" + (
+            f" (+{len(systems) - 10} more)" if len(systems) > 10 else "")
+
+    # ── get what's missing ────────────────────────────────────────────────────
+
+    def _match_args(self) -> Optional[list[str]]:
+        """How `fetch-meta` and `fetch-media` decide on an unsure match.
+
+        Returns None if the threshold field fails validation (already shown).
         """
+        # A run can't ask in the window, so it takes the best match or leaves the game out.
+        args = ["--auto-best" if self._meta_unsure_var.get() == _UNSURE_TAKE_BEST else "--skip-ambiguous"]
+        thresh = self._meta_threshold_var.get().strip()
+        if thresh:
+            try:
+                sure = float(thresh)
+            except ValueError:
+                sure = -1.0
+            if not 0.0 <= sure <= 1.0:
+                self._flash_validation(f"\"A match is sure from\" must be a number from 0 to 1, not {thresh}.")
+                return None
+            args += ["--threshold", str(sure)]
+        return args
+
+    def _lookup_args(self) -> Optional[list[str]]:
+        """What both downloads share: how to match, and where to look."""
+        args = self._match_args()
+        if args is None:
+            return None
+        if self._meta_no_cache_var.get():
+            args.append("--no-cache")
+        source = _source_value(self._meta_source_var.get().strip())
+        return args + (["--source", source] if source else [])
+
+    def _build_fetch_meta_args(self, sys_args: list[str], lookup: list[str]) -> list[str]:
+        args = ["fetch-meta", *sys_args, *self._meta_game_args(), *lookup]
+        if self._meta_all_games_var.get():
+            args.append("--all-games")
+        if self._global_apply_var.get():
+            args.append("--apply")
+        return args
+
+    def _build_fetch_media_args(self, sys_args: list[str], lookup: list[str], kinds: list[str]) -> list[str]:
+        args = ["fetch-media", *sys_args, *self._meta_game_args(), *lookup, "--types", ",".join(kinds)]
+        if self._meta_overwrite_var.get():
+            args.append("--overwrite")
+        if self._global_verbose_var.get():
+            args.append("--verbose")
+        if self._global_apply_var.get():
+            args.append("--apply")
+        return args
+
+    def _build_update_db_args(self, sys_args: list[str]) -> list[str]:
+        """Keep database synchronization within the selected game scope."""
+        args = ["update-db", *sys_args, *self._meta_game_args()]
+        if not self._meta_new_roms_var.get():
+            args.append("--no-add-missing")
+        if self._meta_remove_orphans_var.get():
+            args.append("--remove-orphans")
+        if self._meta_strip_variant_var.get():
+            args.append("--strip-variant-tags")
+        elif load_config().strip_variant_tags_in_display_name:
+            args.append("--keep-variant-tags")      # the box says so, the setting doesn't
+        if self._global_apply_var.get():
+            args.append("--apply")
+        return args
+
+    @staticmethod
+    def _is_new_game(sys_args: list[str], game_args: list[str]) -> bool:
+        """Whether the picked game isn't in its system's database yet."""
+        if not game_args or sys_args == ["--all"]:
+            return False
+        try:
+            games = load_database(sys_args[1], load_config().databases_dir).games()
+        except (OSError, ValueError):       # the run says what is wrong with it
+            return False
+        return game_args[1] not in games
+
+    def _meta_kinds(self) -> list[str]:
+        return [kind for kind, var in self._meta_type_vars.items() if var.get()]
+
+    def _meta_steps(self, scopes: list[list[str]]) -> Optional[list[tuple[str, list[str]]]]:
+        """The commands of the next run, each with a name, or None and a message.
+
+        The database comes first: both downloads look up what it lists.
+        """
+        info, media = self._meta_info_var.get(), self._meta_media_var.get()
+        database = self._meta_new_roms_var.get() or self._meta_remove_orphans_var.get()
+        kinds = self._meta_kinds()
+        if not (database or info or media):
+            self._flash_validation("Check at least one of New ROMs, Game info, and Media.")
+            return None
+        if media and not kinds:
+            self._flash_validation("Check at least one kind of media, or uncheck Media.")
+            return None
+        lookup = self._lookup_args()
+        if lookup is None:
+            return None
+        steps = []
+        for scope in scopes:
+            where = f"{scope[1]}: " if len(scopes) > 1 else ""
+            if database:
+                steps.append((where + "database", self._build_update_db_args(scope)))
+            if info:
+                steps.append((where + "game info", self._build_fetch_meta_args(scope, lookup)))
+            if media:
+                steps.append((where + "media", self._build_fetch_media_args(scope, lookup, kinds)))
+        return steps
+
+    def _run_get_missing(self) -> None:
+        """Add new ROMs, then get info and media, in one run."""
+        if getattr(self, "_meta_counting", False):
+            return
+        scopes = self._meta_scopes()
+        steps = self._meta_steps(scopes) if scopes is not None else None
+        if steps is None or self._refused_as_busy():
+            return
+        note = ""
+        applying = self._global_apply_var.get()
+        if not applying and self._meta_new_roms_var.get():
+            note = ("This preview leaves out games that are new: they are looked up once they are in the "
+                    "database. To add them and download everything, turn on Apply changes.\n")
+            if self._is_new_game(scopes[0], self._meta_game_args()):
+                del steps[1:]       # the downloads would only say that it isn't there
+
+        def start() -> None:
+            if self._run_steps(steps, "Get what's missing: done.", note) and applying:
+                self._reset_meta_options()
+
+        what = [option for option, on in (
+            ("info", self._meta_info_var.get() and self._meta_all_games_var.get()),
+            ("media", self._meta_media_var.get() and self._meta_overwrite_var.get()),
+            ("again", self._meta_no_cache_var.get() and (self._meta_info_var.get() or self._meta_media_var.get())),
+            ("no rom", self._meta_remove_orphans_var.get())) if on]
+        several = len(scopes) > 1 or scopes[0] == ["--all"]
+        if not applying or not (what or several):
+            start()
+        elif not what:
+            if self._ask_meta_run(scopes, ["Nothing you have is replaced."]):
+                start()
+        else:
+            self._count_meta_run(scopes, what, start)
+
+    def _count_meta_run(self, scopes: list[list[str]], what: list[str], start) -> None:
+        """Ask before a run that replaces or removes, and say how much it is."""
+        game = (self._meta_game_args() or ["", ""])[1]
+        kinds = self._meta_kinds()
+        skip = [] if "media" in what else ["--no-media"]
+        self._meta_counting = True
+        self._meta_go_btn.configure(state="disabled")
+        self._set_status("Counting what this run would replace or remove")
+
+        def count() -> list:
+            return [system for scope in scopes
+                    for system in self._cli_json(["audit", *scope, *skip, "--json"], timeout=None)]
+
+        def finish(says: list[str]) -> None:
+            self._meta_counting = False
+            self._meta_go_btn.configure(state="normal")
+            self._set_status("Ready.")
+            if self._ask_meta_run(scopes, says):
+                start()
+
+        def failed(_exc) -> None:
+            finish(["It replaces or removes what the options say, but how much couldn't be counted."])
+
+        self._run_background(count, lambda found: finish(self._meta_run_says(found, what, kinds, game)), failed)
+
+    @staticmethod
+    def _meta_run_says(found: list, what: list[str], kinds: list[str], game: str) -> list[str]:
+        """What a run replaces and removes, from the ``audit --json`` of its systems."""
+        total = 1 if game else sum(system["games"] for system in found)
+        lacking = [entry for system in found for entry in system["missing"] if not game or entry["game"] == game]
+        says = []
+        if "info" in what:
+            says.append(f"Replaces the info of up to {_number_of(total, 'game')}.")
+        if "media" in what:
+            there = {kind: total - sum(kind in entry["media"] for entry in lacking) for kind in kinds}
+            said = [f"{count} {kind}" for kind, count in there.items() if count > 0]
+            says.append(f"Replaces up to {_number_of(sum(there.values()), 'media file')}, and keeps no copy of them: "
+                        f"{', '.join(said)}." if said else "Replaces no media: none of the checked kinds is there yet.")
+        if "again" in what:
+            says.append(f"Asks the sources again for up to {_number_of(total, 'game')}, which counts toward their daily limit.")
+        if "no rom" in what:
+            gone = [name for system in found for name in system["without_rom"] if not game or name == game]
+            says.append(f"Removes {_number_of(len(gone), 'game')} with no ROM from the database"
+                        + (f": {', '.join(gone[:10])}" + (f" (+{len(gone) - 10} more)" if len(gone) > 10 else "")
+                           if gone else "") + ".")
+        return says
+
+    def _ask_meta_run(self, scopes: list[list[str]], says: list[str]) -> bool:
+        if scopes == [["--all"]]:
+            covers = self._systems_text(self._systems_to_scrape(load_config()))
+        elif len(scopes) > 1:
+            covers = self._systems_text([scope[1] for scope in scopes])
+        else:
+            covers = self._meta_covers()
+        return self.messagebox.askyesno(
+            "Get what's missing?",
+            f"Apply changes is on. This run covers {covers}.\n\n" + "\n\n".join(says) + "\n\nContinue?")
+
+    def _reset_meta_options(self) -> None:
+        """The options that replace, remove, or ask again are for one run: kept
+        on, they replaced edited values and used up the day's lookups unnoticed."""
+        for var in (self._meta_all_games_var, self._meta_overwrite_var, self._meta_no_cache_var,
+                    self._meta_remove_orphans_var):
+            var.set(False)
+        self._meta_strip_variant_var.set(bool(load_config().strip_variant_tags_in_display_name))
+
+    def _run_steps(self, steps: list[tuple[str, list[str]]], done: str, note: str = "",
+                   after: Optional[Callable[[], None]] = None) -> bool:
+        """Run *steps* (name, arguments) one after another, and stop at the first
+        that fails. *after* runs at the end, or where it stopped. Returns whether
+        the first one started."""
+        after = after or (lambda: None)
+        if len(steps) == 1:
+            def finished(rc: int) -> None:
+                if rc == 0 and note:
+                    self._append_output(f"\n{note}")
+                after()
+
+            return self._run_cli("spindoctor", steps[0][1], on_complete=finished)
+        total = len(steps)
+        if not self._chain_start(total):
+            return False
+
+        def run_next(number: int, rc: int) -> bool:
+            if rc != 0:
+                self._skip_rest_of_chain(rc)
+                after()
+                return False
+            if number > total:
+                self._chain_end()
+                self._append_output(f"\n{done}\n{note}")
+                self._set_status(done)
+                after()
+                return True
+            self._chain_advance(number)
+            name, args = steps[number - 1]
+            self._set_status(f"Step {number} of {total}: {name}")
+            return self._run_cli("spindoctor", args, on_complete=lambda code: run_next(number + 1, code))
+
+        return run_next(1, 0)
+
+    def _show_missing(self) -> None:
+        """List the games that lack info, or a checked kind of media."""
+        scopes = self._meta_scopes()
+        if scopes is None:
+            return
+        kinds, game = self._meta_kinds(), self._meta_game_var.get().strip()
+        several = len(scopes) > 1 or scopes[0] == ["--all"]
+        win = self.tk.Toplevel(self.root)
+        win.title(f"What's missing: {self._meta_covers()}")
+        win.transient(self.root)
+        self._fit_geometry(win, 760, 520)
+        line = self._responsive_label(win, text="")
+        line.pack(fill="x", padx=12, pady=(10, 4))
+        columns = [("game", "Game", 260, True), ("info", "Missing info", 170), ("media", "Missing media", 200)]
+        table = Table(self, win, ([("system", "System", 140)] if several else []) + columns,
+                      height=16, empty="Looking through the databases and media folders…")
+        btns = self.ttk.Frame(win, padding=(12, 4, 12, 12))
+        btns.pack(side="bottom", fill="x")
+        table.frame.pack(fill="both", expand=True, padx=12, pady=4)
+        rows: dict = {}
+
+        def pick(_event=None) -> None:
+            picked = table.tree.selection()
+            if not picked:
+                self._flash_validation("Click a game in the list first.")
+                return
+            system, name = rows[picked[0]]
+            win.destroy()
+            if system != self._meta_system_var.get().strip():
+                self._current_system_var.set(system)
+                self._push_current_system()
+            self._pick_meta_game(name)
+
+        table.tree.bind("<Double-Button-1>", pick)
+        table.tree.bind("<Return>", pick)
+        self.ttk.Button(btns, text="Fix this game", command=pick).pack(side="left")
+        self.ttk.Button(btns, text="Close", command=win.destroy).pack(side="right")
+
+        def show(found: list) -> None:
+            if not win.winfo_exists():
+                return
+            listed, new, no_rom = [], 0, 0
+            for system in found:
+                new += len(system["new_roms"])
+                no_rom += len(system["without_rom"])
+                for entry in system["missing"]:
+                    media = [kind for kind in entry["media"] if kind in kinds]
+                    if (entry["info"] or media) and game in ("", entry["game"]):
+                        iid = str(len(rows))
+                        rows[iid] = (system["system"], entry["game"])
+                        listed.append((iid, ([system["system"]] if several else [])
+                                       + [entry["game"], ", ".join(entry["info"]), ", ".join(media)]))
+            table.set_empty("Nothing is missing.")
+            table.fill(listed)
+            line.configure(text=(
+                f"{len(listed):,} of {_number_of(sum(system['games'] for system in found), 'game')} lack something. Of the media, "
+                f"only the kinds checked on the page count ({', '.join(kinds) or 'none'}). "
+                f"ROMs that aren't in the database: {new}. Games with no ROM: {no_rom}."))
+
+        def failed(exc) -> None:
+            if win.winfo_exists():
+                table.set_empty(f"Could not look: {_cli_failure(exc)}")
+
+        self._run_background(
+            lambda: [system for scope in scopes for system in self._cli_json(["audit", *scope, "--json"], timeout=None)],
+            show, failed)
+
+    # ── fix one game ──────────────────────────────────────────────────────────
+
+    def _build_meta_fix(self, frame) -> None:
+        fold = self._meta_fix_fold = Fold(
+            self, frame, "Fix one game", hint="its IDs, the right match, and Steam media", on_open=self._refresh_meta_saved)
+        fold.frame.pack(fill="x")
+        body = fold.body
+        self._meta_fix_line = self._responsive_label(body, text="")
+        self._meta_fix_line.pack(fill="x", pady=(0, 4))
+
+        ids = self.ttk.LabelFrame(body, text="Its IDs", padding=(8, 2, 8, 6))
+        ids.pack(fill="x", pady=(0, 6))
+        self._help_text(
+            ids, text="With an ID, downloads use exactly that game instead of searching by name. Paste the ID, or "
+                      "the address of the game's page.").pack(fill="x")
+        self._gameovr_ss_id_var = self.tk.StringVar()
+        self._gameovr_tgdb_id_var = self.tk.StringVar()
+        self._gameovr_steam_id_var = self.tk.StringVar()
+        row = self.ttk.Frame(ids)
+        row.pack(fill="x", pady=2)
+        for text, var in (("ScreenScraper", self._gameovr_ss_id_var), ("TheGamesDB", self._gameovr_tgdb_id_var),
+                          ("Steam", self._gameovr_steam_id_var)):
+            self.ttk.Label(row, text=text).pack(side="left", padx=(0, 4))
+            entry = self.ttk.Entry(row, textvariable=var, width=12)
+            entry.pack(side="left", padx=(0, 10), fill="x", expand=True)
+            entry.bind("<Return>", lambda _e: self._save_game_override())
+        row = self.ttk.Frame(ids)
+        row.pack(fill="x", pady=(4, 0))
+        self.ttk.Button(row, text="Save IDs", command=self._save_game_override).pack(side="left")
+        self.ttk.Button(row, text="Remove IDs", command=self._clear_game_override).pack(side="left", padx=6)
+
+        match = self.ttk.LabelFrame(body, text="Pick the right match", padding=(8, 2, 8, 6))
+        match.pack(fill="x", pady=(0, 6))
+        self._help_text(
+            match, text="When a run was unsure, or found the wrong game: list what the game could be, and pick one. "
+                        "Your choice is saved, and every later run uses it.").pack(fill="x")
+        row = self.ttk.Frame(match)
+        row.pack(fill="x", pady=(2, 4))
+        self._match_find_btn = self.ttk.Button(row, text="Find matches", command=self._find_online_matches)
+        self._match_find_btn.pack(side="left")
+        self._match_table = Table(
+            self, match, [("name", "Online game", 240, True), ("year", "Year", 50), ("maker", "Made by", 120),
+                          ("alike", "Alike", 50), ("source", "From", 150)],
+            height=6, empty="Click Find matches to ask the sources in From.")
+        self._match_table.frame.pack(fill="x")
+        self._match_found: dict = {}
+        self._match_table.tree.bind("<Return>", lambda _e: self._use_match())
+        row = self.ttk.Frame(match)
+        row.pack(fill="x", pady=(4, 0))
+        self.ttk.Button(row, text="Use this match", command=self._use_match).pack(side="left")
+        self.ttk.Button(row, text="Open its page", command=self._open_match).pack(side="left", padx=6)
+        self.ttk.Button(row, text="None of these: leave the game out",
+                        command=lambda: self._save_match("skip")).pack(side="left")
+
+        self._build_steam_media(body)
+
+        saved = self.ttk.LabelFrame(body, text="Saved IDs and choices", padding=(8, 4, 8, 6))
+        saved.pack(fill="x", pady=(6, 0))
+        self._meta_saved_table = Table(
+            self, saved, [("game", "Game", 260, True), ("saved", "Saved", 300)], height=6, empty="Reading…")
+        self._meta_saved_table.frame.pack(fill="x")
+        self._meta_saved_table.tree.bind("<Return>", lambda _e: self._use_saved_game())
+        self._meta_saved_table.tree.bind("<Delete>", lambda _e: self._remove_saved())
+        row = self.ttk.Frame(saved)
+        row.pack(fill="x", pady=(4, 0))
+        self.ttk.Button(row, text="Go to this game", command=self._use_saved_game).pack(side="left")
+        self.ttk.Button(row, text="Remove selected", command=self._remove_saved).pack(side="left", padx=6)
+        self.ttk.Button(row, text="Remove every saved match", command=self._clear_saved_matches).pack(side="left")
+
+    def _build_steam_media(self, parent) -> None:
+        """One game's media from its Steam page: find it, scan it, and pick what to download."""
+        fold = Fold(self, parent, "Steam media", hint="videos and pictures of a PC game, from its Steam page")
+        fold.frame.pack(fill="x")
+        body = fold.body
+        row = self.ttk.Frame(body)
+        row.pack(fill="x", pady=(2, 4))
+        self.ttk.Label(row, text="Steam page or ID").pack(side="left")
+        self._steam_url_var = self.tk.StringVar()
+        entry = self.ttk.Entry(row, textvariable=self._steam_url_var, width=20)
+        entry.pack(side="left", padx=6, fill="x", expand=True)
+        entry.bind("<Return>", lambda _e: self._scan_steam())
+        self.ttk.Button(row, text="Find by name", command=self._find_steam_app).pack(side="left", padx=(0, 4))
+        self.ttk.Button(row, text="Scan", command=self._scan_steam).pack(side="left")
+        self._steam_store_btn = self.ttk.Button(
+            row, text="Store page", state="disabled", command=lambda: self._open_url(self._steam_source_url))
+        self._steam_store_btn.pack(side="left", padx=(4, 0))
+
+        self._steam_cands: dict[str, list] = {}  # filled by _scan_steam
+        # (system, game, App ID) the candidates are for; the fields above can
+        # say something else by the time they are applied.
+        self._steam_target: Optional[tuple[str, str, str]] = None
+        self._steam_request: Optional[object] = None
+        self._steam_pick_vars: dict = {}
+        self._steam_pick_combos: dict = {}
+        self._steam_preview_btns: dict = {}
+        self._steam_source_url: str = ""  # Steam store page URL, set by _on_steam_scan_done
+        grid = self.ttk.Frame(body)
+        grid.pack(fill="x", pady=(0, 4))
+        grid.columnconfigure(1, weight=1)
+        for number, (kind, text) in enumerate((("video", "Video"), ("snap", "Screenshot"), ("background", "Background"),
+                                               ("artwork", "Artwork"), ("wheel", "Wheel"))):
+            self.ttk.Label(grid, text=text).grid(row=number, column=0, sticky="w", padx=(0, 6), pady=2)
+            var = self._steam_pick_vars[kind] = self.tk.StringVar(value="— scan first —")
+            combo = self._steam_pick_combos[kind] = self.ttk.Combobox(
+                grid, textvariable=var, state="disabled", width=30)
+            combo.grid(row=number, column=1, sticky="ew", pady=2)
+            view = self._steam_preview_btns[kind] = self.ttk.Button(
+                grid, text="View", state="disabled", command=lambda k=kind: self._preview_steam_candidate(k))
+            view.grid(row=number, column=2, padx=(4, 0), pady=2)
+
+        self._steam_overwrite_var = self.tk.BooleanVar(value=False)
+        self._steam_quality_var = self.tk.StringVar(value="Best (1080p)")
+        self._steam_quality_var.trace_add("write", self._on_steam_quality_changed)
+        row = self.ttk.Frame(body)
+        row.pack(fill="x", pady=(2, 4))
+        self.ttk.Button(row, text="Download these", command=self._apply_steam_selection).pack(side="left")
+        self.ttk.Label(row, text="Video quality").pack(side="left", padx=(12, 4))
+        self.ttk.Combobox(row, textvariable=self._steam_quality_var, values=list(self._STEAM_QUALITY_MAP),
+                          state="readonly", width=12).pack(side="left")
+        self.ttk.Checkbutton(row, text="Replace what is there (once)", variable=self._steam_overwrite_var).pack(
+            side="left", padx=(12, 0))
+
+    def _gameovr_selection(self) -> Optional[tuple[str, str]]:
+        """Return (system, game) from the top of the page, or None and a message."""
         sys_ = self._meta_system_var.get().strip()
         game_ = self._meta_game_var.get().strip()
         if not sys_ or not game_:
-            self._flash_validation(
-                "Pick a System above and select a Game in the optional "
-                "override box — a per-game override needs to know exactly "
-                "which game."
-            )
+            self._flash_validation("Pick a system in the sidebar, and a game at the top of this page.")
             return None
         return sys_, game_
 
@@ -9864,37 +9931,22 @@ class _SpinDoctorGUI:
             self._steam_url_var.set(str(saved["steam_app_id"]))
 
     def _show_saved_ids(self) -> None:
-        """The game selection changed: empty the ID boxes and the Steam panel,
-        so nothing of another game lingers, then show the IDs this one has."""
+        """The game selection changed: empty the ID boxes, the matches, and the
+        Steam panel, so nothing of another game lingers, then show what this one has."""
         self._gameovr_shown = {}
         self._fill_id_boxes({})
+        self._clear_matches()
         self._clear_steam_media_panel()
         game = self._meta_game_var.get().strip()
         if not game or game not in [str(name) for name in self._meta_game_combo["values"]]:
             return      # none picked, or a name still being typed
         try:
             self._fill_id_boxes(self._saved_ids(self._meta_system_var.get().strip(), game))
-        except Exception:  # noqa: BLE001 - "Load current override" says what is wrong
+        except Exception:  # noqa: BLE001 - saving says what is wrong with the settings
             pass
-
-    def _load_game_override(self) -> None:
-        """Populate the override form from the saved override for the
-        System/Game currently selected in the optional override box."""
-        selection = self._gameovr_selection()
-        if selection is None:
-            return
-        sys_, game_ = selection
-        try:
-            current = self._saved_ids(sys_, game_)
-        except Exception as exc:  # noqa: BLE001
-            self._report_action_error("override load", "Could not load override", str(exc))
-            return
-        self._fill_id_boxes(current)
-        if not current:
-            self._set_status(
-                f"No override saved for '{game_}' on {sys_} yet — fill the "
-                "form and click Save."
-            )
+        fold = getattr(self, "_meta_fix_fold", None)
+        if fold is not None:
+            fold.open()
 
     def _save_game_override(self) -> None:
         """Build a `config game-override set` argv from the form and run it."""
@@ -9914,38 +9966,204 @@ class _SpinDoctorGUI:
                 args += [option, value]     # an emptied box removes its ID
         if len(args) == 5:
             self._flash_validation(
-                "Nothing to save — fill in at least one of ScreenScraper ID "
-                "/ TheGamesDB ID / Steam App ID first."
+                "Nothing to save. Fill in at least one ID first."
             )
             return
         self._run_override(args, "Saved", sys_, game_)
 
     def _clear_game_override(self) -> None:
-        """Build a `config game-override clear` argv from the optional
-        override box selection and run it."""
+        """Take every saved ID off the picked game."""
         selection = self._gameovr_selection()
         if selection is None:
             return
         sys_, game_ = selection
-        self._run_override(["config", "game-override", "clear", sys_, game_], "Cleared", sys_, game_)
+        self._run_override(["config", "game-override", "clear", sys_, game_], "Removed", sys_, game_)
         self._gameovr_ss_id_var.set("")
         self._gameovr_tgdb_id_var.set("")
         self._gameovr_steam_id_var.set("")
 
     def _run_override(self, args: list[str], done: str, sys_: str, game_: str) -> None:
-        note = " All systems is on, but an override is for one system." if self._meta_all_var.get() else ""
-
         def finished(rc: int) -> None:
             if rc != 0:
                 return
-            self._flash_status(f"{done} the override for {game_} on {sys_}.{note}")
+            self._flash_status(f"{done} the IDs of {game_} on {sys_}.")
             if (self._meta_system_var.get().strip(), self._meta_game_var.get().strip()) == (sys_, game_):
                 try:
                     self._saved_ids(sys_, game_)
                 except Exception:  # noqa: BLE001 - it was saved; only the next Save needs this
                     self._gameovr_shown = {}
+            self._refresh_meta_saved()
 
         self._run_cli("spindoctor", args, on_complete=finished)
+
+    # the right match, picked by hand
+
+    def _clear_matches(self, text: str = "Click Find matches to ask the sources in From.") -> None:
+        self._match_request = None
+        self._match_found = {}
+        table = getattr(self, "_match_table", None)
+        if table is not None:
+            table.set_empty(text)
+            table.fill([])
+            self._match_find_btn.configure(state="normal")
+
+    def _find_online_matches(self) -> None:
+        selection = self._gameovr_selection()
+        if selection is None:
+            return
+        system, game = selection
+        args = ["match", "candidates", "--system", system, "--game", game, "--json"]
+        source = _source_value(self._meta_source_var.get().strip())
+        if source:
+            args += ["--source", source]
+        self._clear_matches("Asking the sources…")
+        request = self._match_request = object()
+        self._match_find_btn.configure(state="disabled")
+
+        def done(found: dict) -> None:
+            if self._match_request is not request:
+                return      # another game was picked since
+            self._clear_matches("No online game looks like this one. Change its title, or save its ID above.")
+            self._match_found = {entry["choice"]: entry for entry in found["games"]}
+            self._match_table.fill([(choice, (
+                entry["name"], entry["year"], entry["maker"], f"{entry['alike']:.0%}", entry["source"],
+            )) for choice, entry in self._match_found.items()])
+            if found["errors"]:
+                self._flash_status(" ".join(found["errors"]))
+
+        def failed(exc) -> None:
+            if self._match_request is request:
+                self._clear_matches(f"Could not ask: {_cli_failure(exc)}")
+
+        self._run_background(lambda: self._cli_json(args, timeout=180), done, failed)
+
+    def _picked_match(self) -> Optional[dict]:
+        picked = self._match_table.tree.selection()
+        if not picked:
+            self._flash_validation("Click Find matches, and then the right game in the list.")
+            return None
+        return self._match_found[picked[0]]
+
+    def _open_match(self) -> None:
+        match = self._picked_match()
+        if match is not None:
+            if match["link"]:
+                self._open_url(match["link"])
+            else:
+                self._flash_status(f"{match['source']} has no page for this game.")
+
+    def _use_match(self) -> None:
+        match = self._picked_match()
+        if match is not None:
+            self._save_match(match["choice"])
+
+    def _save_match(self, choice: str) -> None:
+        selection = self._gameovr_selection()
+        if selection is None:
+            return
+        system, game = selection
+
+        def finished(rc: int) -> None:
+            if rc != 0:
+                return
+            if (self._meta_system_var.get().strip(), self._meta_game_var.get().strip()) == selection:
+                try:
+                    self._fill_id_boxes(self._saved_ids(system, game))
+                except Exception:  # noqa: BLE001 - it was saved; only the boxes need this
+                    pass
+            self._flash_status(f"Saved for {game}. The next run uses it: click Get what's missing."
+                               if choice != "skip" else f"Saved: downloads leave {game} out.")
+            self._refresh_meta_saved()
+
+        self._run_cli("spindoctor", ["match", "set", "--system", system, "--game", game, choice], on_complete=finished)
+
+    # what is saved for the system
+
+    def _refresh_meta_lists(self) -> None:
+        """Bring the lists in the open folds up to date; a closed one reads when it opens."""
+        if getattr(self, "_meta_backups_fold", None) is None:
+            return          # the page is being built
+        if self._meta_fix_fold.is_open:
+            self._refresh_meta_saved()
+        if self._meta_backups_fold.is_open:
+            self._refresh_launchbox_age()
+
+    def _refresh_meta_saved(self) -> None:
+        system = self._meta_system_var.get().strip()
+        table = self._meta_saved_table
+        request = self._meta_saved_request = object()
+        if not system:
+            table.fill([])
+            table.set_empty("Pick a system in the sidebar.")
+            return
+
+        def read() -> tuple:
+            return (self._cli_json(["config", "game-override", "list", "--system", system, "--json"]),
+                    self._cli_json(["match", "list", "--system", system, "--json"]))
+
+        def show(found: tuple) -> None:
+            if self._meta_saved_request is not request:
+                return
+            ids, choices = (part.get(system, {}) for part in found)
+            rows = [(f"id:{game}", (game, ", ".join(
+                f"{_ID_NAMES.get(key, key)} ID {value}" for key, value in saved.items()))) for game, saved in ids.items()]
+            rows += [(f"match:{game}", (game, "Left out of downloads" if choice == "skip" else f"Match {choice}"))
+                     for game, choice in choices.items()]
+            table.set_empty(f"Nothing is saved for {system}.")
+            table.fill(sorted(rows, key=lambda row: row[1][0].casefold()))
+
+        def failed(exc) -> None:
+            if self._meta_saved_request is request:
+                table.fill([])
+                table.set_empty(f"Could not read them: {_cli_failure(exc)}")
+
+        self._run_background(read, show, failed)
+
+    def _picked_saved(self) -> Optional[tuple[str, str]]:
+        """What kind of saved entry is selected, and its game."""
+        picked = self._meta_saved_table.tree.selection()
+        if not picked:
+            self._flash_validation("Click a line in Saved IDs and choices first.")
+            return None
+        kind, _, game = picked[0].partition(":")
+        return kind, game
+
+    def _use_saved_game(self) -> None:
+        picked = self._picked_saved()
+        if picked is not None:
+            self._pick_meta_game(picked[1])
+
+    def _remove_saved(self) -> None:
+        picked = self._picked_saved()
+        if picked is None:
+            return
+        kind, game = picked
+        system = self._meta_system_var.get().strip()
+        if kind == "match":
+            self._run_cli("spindoctor", ["match", "clear", "--system", system, "--game", game, "--yes"],
+                          on_complete=lambda rc: self._refresh_meta_saved() if rc == 0 else None)
+            return
+        self._run_override(["config", "game-override", "clear", system, game], "Removed", system, game)
+        if game == self._meta_game_var.get().strip():
+            self._fill_id_boxes({})
+
+    def _clear_saved_matches(self) -> None:
+        """Forget every saved match of the system. Its IDs stay."""
+        system = self._meta_system_var.get().strip()
+        if not system:
+            self._flash_validation("Pick a system in the sidebar first.")
+            return
+        if not self._global_apply_var.get():
+            self._run_cli("spindoctor", ["match", "list", "--system", system])
+            self._flash_status("Apply changes is off, so this only lists them. Turn it on and click again to remove them.")
+            return
+        if self.messagebox.askyesno(
+            "Remove every saved match?",
+            f"This removes every match saved for the games of {system}, also where you left a game out. Their saved "
+            "IDs stay. The next run looks for a match again.\n\nContinue?",
+        ):
+            self._run_cli("spindoctor", ["match", "clear", "--yes", "--system", system],
+                          on_complete=lambda rc: self._refresh_meta_saved() if rc == 0 else None)
 
     def _clear_steam_media_panel(self) -> None:
         """Reset the Steam scan panel to its initial empty state.
@@ -10289,329 +10507,431 @@ class _SpinDoctorGUI:
             return
 
         args += ["--types", ",".join(types_to_fetch)]
-        if self._steam_overwrite_var.get():
+        replacing, applying = self._steam_overwrite_var.get(), self._global_apply_var.get()
+        if replacing:
             args.append("--overwrite")
         quality = self._steam_quality_var.get()
         if quality != "Best (1080p)":
             args += ["--hls-quality", quality.lower()]
-        if self._global_apply_var.get():
+        if applying:
             args.append("--apply")
-        self._run_cli("spindoctor", args)
+        if replacing and applying and not self.messagebox.askyesno(
+                "Replace media?",
+                f"This replaces up to {len(types_to_fetch)} files of {game_} on {sys_} ({', '.join(types_to_fetch)}), "
+                "and keeps no copy of them.\n\nContinue?"):
+            return
+        if self._run_cli("spindoctor", args) and applying:
+            self._steam_overwrite_var.set(False)
 
-    def _match_args(self) -> Optional[list[str]]:
-        """How `fetch-meta` and `fetch-media` decide on an unsure match.
+    # ── add media from this PC ────────────────────────────────────────────────
 
-        Returns None if the threshold field fails validation (already shown).
-        """
-        # GUI can't satisfy an interactive `input()` prompt — the
-        # subprocess would hang. Skip mode logs ambiguous matches
-        # and surfaces them in the next audit instead.
-        args = ["--auto-best" if self._meta_auto_best_var.get() else "--skip-ambiguous"]
-        thresh = self._meta_threshold_var.get().strip()
-        if thresh:
-            try:
-                t = float(thresh)
-            except ValueError:
-                self._flash_validation(
-                    f"Threshold must be a number between 0.0 and 1.0; "
-                    f"got {thresh!r}."
-                )
-                return None
-            if not (0.0 <= t <= 1.0):
-                self._flash_validation(
-                    f"Threshold must be between 0.0 and 1.0; got {t}."
-                )
-                return None
-            args += ["--threshold", str(t)]
-        return args
+    def _build_meta_import(self, frame) -> None:
+        fold = Fold(self, frame, "Add media from this PC", hint="a folder of artwork or videos, or one file")
+        fold.frame.pack(fill="x")
+        body = fold.body
+        self._meta_import_line = self._responsive_label(body, text="")
+        self._meta_import_line.pack(fill="x", pady=(0, 4))
+        self._help_text(
+            body, text="In a folder, each file goes to the game it is named after, and its kind comes from the folder "
+                       "it is in, such as Wheels or Videos. An import can be undone in History.").pack(fill="x")
+        row = self.ttk.Frame(body)
+        row.pack(fill="x", pady=2)
+        self.ttk.Label(row, text="Folder or file").pack(side="left")
+        self._import_path_var = self.tk.StringVar()
+        entry = self.ttk.Entry(row, textvariable=self._import_path_var)
+        entry.pack(side="left", fill="x", expand=True, padx=6)
+        entry.bind("<Return>", lambda _e: self._run_import())
+        self.ttk.Button(row, text="Folder…", command=lambda: self._browse_backup_dir(
+            self._import_path_var, "Pick the folder with the media")).pack(side="left")
+        self.ttk.Button(row, text="File…", command=self._browse_media_file).pack(side="left", padx=(4, 0))
+        row = self.ttk.Frame(body)
+        row.pack(fill="x", pady=2)
+        self.ttk.Label(row, text="Kind").pack(side="left")
+        self._import_kind_var = self.tk.StringVar(value=_ANY_KIND)
+        self.ttk.Combobox(row, textvariable=self._import_kind_var, values=[_ANY_KIND, *_META_KINDS],
+                          state="readonly", width=14).pack(side="left", padx=(6, 16))
+        self.ttk.Label(row, text="How").pack(side="left")
+        self._import_action_var = self.tk.StringVar(value="copy")
+        self.ttk.Combobox(row, textvariable=self._import_action_var, values=["copy", "move", "link"],
+                          state="readonly", width=8).pack(side="left", padx=(6, 16))
+        self._import_replace_var = self.tk.BooleanVar(value=False)
+        self.ttk.Checkbutton(row, text="Replace what is there (once)", variable=self._import_replace_var).pack(side="left")
+        self._responsive_label(
+            body, text="Move also removes the source files. Replace puts a file where a game has one already: "
+                       "a folder import keeps a copy of the old one, a single file doesn't.",
+        ).pack(fill="x", pady=(2, 0))
+        self.ttk.Button(body, text="Add media", style="Main.TButton", command=self._run_import).pack(
+            anchor="w", pady=(4, 2))
 
-    def _build_fetch_meta_args(self, sys_args: list[str]) -> Optional[list[str]]:
-        """Compose the full `fetch-meta` argv given a system selector.
+    def _browse_media_file(self) -> None:
+        path = self.filedialog.askopenfilename(
+            title="Pick a media file", initialdir=str(Path.home()), filetypes=[("All files", "*.*")])
+        if path:
+            self._import_path_var.set(str(Path(path)))
 
-        Shared by the single-system Run button and the multi-system
-        subset chainer so they always feed the same flags to the CLI.
-        Returns None if the threshold field fails validation (caller
-        renders the error and aborts).
-        """
-        match_args = self._match_args()
-        if match_args is None:
-            return None
-        args = ["fetch-meta", *sys_args, *self._meta_game_args(), *match_args]
-        if self._meta_all_games_var.get():
-            args.append("--all-games")
-        if self._meta_no_cache_var.get():
-            args.append("--no-cache")
-        source = self._meta_source_var.get().strip()
-        source_cli = source.split()[0] if source else ""
-        if source_cli:
-            args += ["--source", source_cli]
-        if self._global_apply_var.get():
+    def _run_import(self) -> None:
+        path = self._import_path_var.get().strip()
+        if not path:
+            self._flash_validation("Pick a folder or a file first.")
+        elif Path(path).is_dir():
+            self._import_folder(path)
+        elif Path(path).is_file():
+            self._import_file(path)
+        else:
+            self._flash_validation(f"Not found: {path}")
+
+    def _import_file(self, path: str) -> None:
+        """Give the picked game one file (`media-add`)."""
+        selection = self._gameovr_selection()
+        if selection is None:
+            return
+        system, game = selection
+        kind, action = self._import_kind_var.get(), self._import_action_var.get()
+        if kind == _ANY_KIND:
+            self._flash_validation("Pick what kind of file it is, such as wheel, in Kind.")
+            return
+        if action == "link":
+            self._flash_validation("One file can be copied or moved. Linking works for a folder.")
+            return
+        args = ["media-add", "--system", system, "--game", game, "--type", kind, "--file", path]
+        if action == "move":
+            args.append("--move")
+        replacing, applying = self._import_replace_var.get(), self._global_apply_var.get()
+        if replacing:
+            args.append("--overwrite")
+        if applying:
             args.append("--apply")
-        return args
-
-    def _run_fetch_meta(self) -> None:
-        sys_args = self._meta_system_args()
-        if sys_args is None:
+        if replacing and applying and not self.messagebox.askyesno(
+                "Replace 1 file?", f"This replaces the {kind} of {game} on {system}, if it has one, and keeps no "
+                                   "copy of it.\n\nContinue?"):
             return
-        args = self._build_fetch_meta_args(sys_args)
-        if args is None or not self._confirm_replacing("Download game info?", sys_args, args):
+        if self._run_cli("spindoctor", args) and applying:
+            self._import_replace_var.set(False)
+
+    def _import_folder(self, path: str) -> None:
+        """Match a folder's files to the games (`media-scan`), one system after another."""
+        scopes = self._meta_scopes()
+        if scopes is None or not self._confirm_covers_more("Adding a folder", scopes[0]):
             return
-        self._run_cli("spindoctor", args)
+        kind = self._import_kind_var.get()
+        base = ["--types", kind] if kind != _ANY_KIND else []
+        replacing, applying = self._import_replace_var.get(), self._global_apply_var.get()
+        options = ["--action", self._import_action_var.get(), *base] + (["--overwrite"] if replacing else []) + (
+            ["--apply"] if applying else [])
+        steps = [(scope[-1], ["media-scan", path, *scope, *options]) for scope in scopes]
 
-    def _run_fetch_meta_subset(self) -> None:
-        """Chain `fetch-meta --system X` once per system in the picked subset.
+        def start() -> None:
+            if self._run_steps(steps, "The media is added.") and applying:
+                self._import_replace_var.set(False)
 
-        Aborts the chain on the first non-zero exit code — failing fast
-        is friendlier than silently rolling through 20 systems while
-        only the first one produced useful output.
+        if not (replacing and applying):
+            start()
+            return
+        if self._refused_as_busy():
+            return
+        self._set_status("Counting the files this would replace")
+
+        def ask(how_many: str) -> None:
+            self._set_status("Ready.")
+            if self.messagebox.askyesno(
+                    "Replace media?", f"This covers {self._meta_covers(one_game=False)}. It replaces {how_many}, and "
+                                      "keeps a copy of each, so the import can be undone in History.\n\nContinue?"):
+                start()
+
+        self._run_background(
+            lambda: sum(self._cli_json(["media-scan", path, *scope, *base, "--json"], timeout=None)["replaces"]
+                        for scope in scopes),
+            lambda count: ask(_number_of(count, "file")),
+            lambda _exc: ask("files that are there (how many couldn't be counted)"))
+
+    def _confirm_covers_more(self, action: str, sys_args: list[str]) -> bool:
+        """Whether to go on with *action*, which can't be limited to one game.
+
+        Asks when a game is picked and Apply changes is on.
         """
-        if not self._meta_subset:
-            self._flash_validation(
-                "No subset picked — click 'Pick subset' first, then "
-                "try again."
-            )
-            return
-        # A subset saved by an earlier version can name merged wheels, which
-        # have no games of their own: the run stopped at the first one.
-        from ._wheels import systems_with_games
-
-        subset = systems_with_games(load_config(), self._meta_subset)
-        left_out = [name for name in self._meta_subset if name not in subset]
-        if not subset:
-            self._flash_validation(
-                f"Nothing to download: none of the picked systems has games of its own ({', '.join(left_out)}).")
-            return
-
-        # Confirm before launching — chained fetch-meta on 20 systems
-        # can take an hour, and the apply toggle is easy to miss.
-        # Every step's command is settled here: changing Apply, or the
-        # subset, while the chain runs must not change what it does.
-        queue: list[tuple[str, list[str]]] = []
-        for system in subset:
-            args = self._build_fetch_meta_args(["--system", system])
-            if args is None:
-                return   # the threshold check already said why
-            queue.append((system, args))
-        n = total = len(queue)
-        mode = "WRITING (--apply)" if "--apply" in queue[0][1] else "DRY RUN"
-        if not self.messagebox.askyesno(
-            "Run fetch-meta on subset?",
-            f"Run fetch-meta on {n} system(s) sequentially, in "
-            f"{mode} mode?\n\n"
-            + "\n".join(f"  · {s}" for s in subset[:10])
-            + (f"\n  (+{n - 10} more)" if n > 10 else "")
-            + (f"\n\nLeft out, without games of their own: {', '.join(left_out)}." if left_out else "")
-            + "".join(f"\n\n{text}." for option, text in self._REPLACING_OPTIONS if option in queue[0][1])
-            + "\n\nThe chain stops on the first failure.",
-        ):
-            return
-
-        def run_next(remaining: list[tuple[str, list[str]]], rc: int) -> None:
-            if rc != 0:
-                self._skip_rest_of_chain(rc)
-                return
-            if not remaining:
-                self._append_output(
-                    f"\nfetch-meta subset chain complete ({total} system(s)).\n"
-                )
-                self._set_status(
-                    f"fetch-meta on {total} system(s) done."
-                )
-                return
-            (head, args), *rest = remaining
-            step_num = total - len(remaining) + 1
-            self._set_status(f"Step {step_num}/{total}: {head}")
-            self._run_cli(
-                "spindoctor", args,
-                on_complete=lambda code: run_next(rest, code),
-            )
-
-        run_next(queue, 0)
-
-    @staticmethod
-    def _systems_to_scrape(cfg) -> list[str]:
-        """The systems ``fetch-meta --all`` covers."""
-        from ._wheels import systems_with_games
-
-        return systems_with_games(cfg, get_systems(cfg))
-
-    def _pick_meta_subset(self) -> None:
-        """Modal Listbox picker for the multi-system fetch-meta selector."""
-        try:
-            systems = self._systems_to_scrape(load_config())
-        except Exception as exc:  # noqa: BLE001 - surface in dialog
-            self._report_action_error("systems list", "Could not list systems", str(exc))
-            return
-        if not systems:
-            self._flash_validation(
-                "No systems found — configure the Setup tab first."
-            )
-            return
-
-        win = self.tk.Toplevel(self.root)
-        win.title("Pick systems for fetch-meta")
-        win.transient(self.root)
-        self._fit_geometry(win, 360, 520)
-        try:
-            win.grab_set()
-        except Exception:  # noqa: BLE001
-            pass
-
-        self.ttk.Label(
-            win, padding=(12, 8, 12, 4),
-            text=(
-                "Check the systems you want to refresh. The run chains "
-                "them sequentially; on the first failure it stops so "
-                "you can fix the cause before continuing."
-            ),
-            wraplength=self._px(320), justify="left",
-        ).pack(anchor="w")
-
-        lb_frame = self.ttk.Frame(win, padding=(12, 4))
-        lb_frame.pack(fill="both", expand=True)
-        lb = self.tk.Listbox(
-            lb_frame, selectmode="extended", height=14,
-            exportselection=False,
+        game_args = self._meta_game_args()
+        if not (game_args and self._global_apply_var.get()):
+            return True
+        return self.messagebox.askyesno(
+            f"{action}?",
+            f"{action} can't be limited to one game: it covers all of {sys_args[1]}, "
+            f"not only {game_args[1]}.\n\nContinue?",
         )
-        sb = self._vertical_scrollbar(lb_frame, lb)
-        lb.pack(side="left", fill="both", expand=True)
-        sb.pack(side="right", fill="y")
-        for s in systems:
-            lb.insert("end", s)
-        # Pre-select whatever the user picked last time.
-        for i, s in enumerate(systems):
-            if s in self._meta_subset:
-                lb.selection_set(i)
 
-        btns = self.ttk.Frame(win, padding=(12, 4, 12, 12))
-        btns.pack(fill="x")
+    # ── edit info for many games ──────────────────────────────────────────────
 
-        def _select_all() -> None:
-            lb.selection_set(0, "end")
+    def _build_meta_edit(self, frame) -> None:
+        fold = Fold(self, frame, "Edit info for many games", hint="change a field of every game that matches")
+        fold.frame.pack(fill="x")
+        body = fold.body
+        self._meta_edit_line = self._responsive_label(body, text="")
+        self._meta_edit_line.pack(fill="x", pady=(0, 4))
+        self._help_text(
+            body, text="Examples: games where Year is 1980-1989, set Genre to Action. Or games where Missing is "
+                       "Rating, set Rating to 3. Name and Genre take * for any text. An edit can be undone in "
+                       "History.").pack(fill="x")
+        self._edit_filter_rows: list[tuple] = []
+        filters = self.ttk.Frame(body)
+        filters.pack(fill="x")
 
-        def _clear_all() -> None:
-            lb.selection_clear(0, "end")
+        def add_filter() -> None:
+            row = self.ttk.Frame(filters)
+            row.pack(fill="x", pady=2)
+            self.ttk.Label(row, text="and where" if self._edit_filter_rows else "Games where", width=12).pack(side="left")
+            field, value = self.tk.StringVar(), self.tk.StringVar()
+            self.ttk.Combobox(row, textvariable=field, values=["", *_EDIT_FILTERS], state="readonly", width=10).pack(
+                side="left")
+            self.ttk.Label(row, text="is").pack(side="left", padx=6)
+            box = self.ttk.Combobox(row, textvariable=value, width=28)
+            box.pack(side="left")
+            box.bind("<Return>", lambda _e: self._run_batch_edit())
+            field.trace_add("write", lambda *_a: box.configure(
+                values=list(_EDIT_FIELDS) if field.get() == "Missing" else []))
+            self._edit_filter_rows.append((field, value))
+            if len(self._edit_filter_rows) == len(_EDIT_FILTERS):
+                another.configure(state="disabled")
 
-        def _commit() -> None:
-            picks = [lb.get(i) for i in lb.curselection()]
-            self._meta_subset = picks
-            if picks:
-                self._meta_subset_label_var.set(
-                    f"({len(picks)} picked)"
-                )
+        row = self.ttk.Frame(body)
+        another = self.ttk.Button(row, text="Another condition", command=add_filter)
+        another._spindoctor_fills_a_box = True
+        another.pack(side="left")
+        add_filter()
+        row.pack(fill="x", pady=2)
+        row = self.ttk.Frame(body)
+        row.pack(fill="x", pady=2)
+        self.ttk.Label(row, text="Set", width=12).pack(side="left")
+        self._batch_edit_field_var = self.tk.StringVar(value=_EDIT_NOTHING)
+        self.ttk.Combobox(row, textvariable=self._batch_edit_field_var, values=[_EDIT_NOTHING, *_EDIT_FIELDS],
+                          state="readonly", width=20).pack(side="left")
+        self.ttk.Label(row, text="to").pack(side="left", padx=6)
+        self._batch_edit_value_var = self.tk.StringVar()
+        entry = self.ttk.Entry(row, textvariable=self._batch_edit_value_var, width=26)
+        entry.pack(side="left")
+        entry.bind("<Return>", lambda _e: self._run_batch_edit())
+        row = self.ttk.Frame(body)
+        row.pack(fill="x", pady=2)
+        self.ttk.Label(row, text="Save as CSV", width=12).pack(side="left")
+        self._batch_edit_report_var = self.tk.StringVar()
+        self.ttk.Entry(row, textvariable=self._batch_edit_report_var).pack(
+            side="left", fill="x", expand=True, padx=(0, 6))
+        self.ttk.Button(row, text="Browse", command=self._browse_edit_report).pack(side="left")
+        row = self.ttk.Frame(body)
+        row.pack(fill="x", pady=(4, 2))
+        self.ttk.Button(row, text="Edit info", style="Main.TButton", command=self._run_batch_edit).pack(side="left")
+        button = self.ttk.Button(row, text="Use a CSV file…", command=self._run_csv_edit)
+        button.pack(side="left", padx=6)
+        _attach_tooltip(
+            button, "Gives each game its own values. The file needs a column named game, and one per field, such as "
+            "genre or year. An empty cell changes nothing. Save as CSV, with nothing under Set, makes such a file.",
+            self.tk)
+
+    def _browse_edit_report(self) -> None:
+        path = self.filedialog.asksaveasfilename(
+            title="Save the list as CSV", defaultextension=".csv", filetypes=[("CSV files", "*.csv")])
+        if path:
+            self._batch_edit_report_var.set(str(Path(path)))
+
+    def _edit_filters(self) -> Optional[list[str]]:
+        """The conditions as ``--filter`` clauses, or None and a message."""
+        clauses, used = [], set()
+        for field_var, value_var in self._edit_filter_rows:
+            field, value = field_var.get().strip(), value_var.get().strip()
+            if not field and not value:
+                continue
+            if not field or not value:
+                self._flash_validation("Fill in both boxes of each condition, or empty both.")
+                return None
+            if field in used:
+                self._flash_validation(f"{field} is in two conditions. Each can be used once.")
+                return None
+            used.add(field)
+            if field == "Missing":
+                value = _EDIT_FIELDS.get(value, value.lower())
+            clauses.append(f"{_EDIT_FILTERS[field]}={value}")
+        return clauses
+
+    def _run_batch_edit(self) -> None:
+        scopes = self._meta_scopes()
+        filters = self._edit_filters() if scopes is not None else None
+        if filters is None:
+            return
+        field = _EDIT_FIELDS.get(self._batch_edit_field_var.get())
+        value = self._batch_edit_value_var.get().strip()
+        report = self._batch_edit_report_var.get().strip()
+        if not field and value:
+            self._flash_validation("Pick the field to set, or empty the box after \"to\".")
+            return
+        if not filters and not field and not report:
+            self._flash_validation("Fill in a condition, or pick a field to set.")
+            return
+        game_args, applying = self._meta_game_args(), self._global_apply_var.get()
+        several = len(scopes) > 1 or scopes[0] == ["--all"]
+        if report and len(scopes) > 1:
+            self._flash_validation("Save as CSV works for one system, or for All systems.")
+            return
+        if applying and field and (several or not value or not (filters or game_args)):
+            what = f"sets {self._batch_edit_field_var.get()} to {value}" if value else (
+                f"empties {self._batch_edit_field_var.get()}")
+            which = f"every game that matches {', '.join(filters)}" if filters else "every game"
+            if several:
+                names = (self._systems_to_scrape(load_config()) if scopes[0] == ["--all"]
+                         else [scope[1] for scope in scopes])
+                which += f", on {self._systems_text(names)}"
+            elif game_args:
+                which = f"{game_args[1]} on {scopes[0][1]}"
+            elif filters:
+                which += f", on {scopes[0][1]}"
             else:
-                self._meta_subset_label_var.set("")
-            # Persist so the same subset is pre-selected next launch.
-            self._persist_meta_pref("gui_meta_subset", list(picks))
-            win.destroy()
+                try:
+                    count = len(load_database(scopes[0][1], load_config().databases_dir).games())
+                    which = f"all {count} games of {scopes[0][1]}"
+                except (OSError, ValueError):   # the run says what is wrong with it
+                    which = f"every game of {scopes[0][1]}"
+            if not self.messagebox.askyesno("Edit many games?", f"This {what} for {which}.\n\nContinue?"):
+                return
+        options = [part for clause in filters for part in ("--filter", clause)]
+        if field:
+            options += ["--set", f"{field}={value}"] if value else ["--clear", field]
+        if report:
+            options += ["--report", report]
+        if applying:
+            options.append("--apply")
+        self._run_steps([(scope[-1], ["batch-edit", *scope, *game_args, *options]) for scope in scopes],
+                        "The edit is done.")
 
-        self.ttk.Button(btns, text="Select all", command=_select_all).pack(
-            side="left",
-        )
-        self.ttk.Button(btns, text="Clear", command=_clear_all).pack(
-            side="left", padx=6,
-        )
-        self.ttk.Button(btns, text="Cancel", command=win.destroy).pack(
-            side="right",
-        )
-        self.ttk.Button(btns, text="OK", command=_commit).pack(
-            side="right", padx=6,
-        )
-
-    def _build_fetch_media_args(self, sys_args: list[str]) -> Optional[list[str]]:
-        """Use the same media selection for standalone and chained refreshes.
-
-        Returns None if the threshold field fails validation.
-        """
-        match_args = self._match_args()
-        if match_args is None:
-            return None
-        args = ["fetch-media", *sys_args, *self._meta_game_args(), *match_args]
-        selected_types = ",".join(
-            t for t, v in self._meta_type_vars.items() if v.get()
-        )
-        if selected_types:
-            args += ["--types", selected_types]
-        source = self._media_source_var.get().strip()
-        source_cli = source.split()[0] if source else ""
-        if source_cli:
-            args += ["--source", source_cli]
-        if self._meta_overwrite_var.get():
-            args.append("--overwrite")
-        if self._global_verbose_var.get():
-            args.append("--verbose")
-        if self._global_apply_var.get():
-            args.append("--apply")
-        return args
-
-    def _run_fetch_media(self) -> None:
-        sys_args = self._meta_system_args()
-        if sys_args is None:
+    def _run_csv_edit(self) -> None:
+        """Give each game its own values, from a CSV file (`batch-edit --from-csv`)."""
+        scopes = self._meta_scopes()
+        if scopes is None:
             return
-        args = self._build_fetch_media_args(sys_args)
-        if args is None or not self._confirm_replacing("Download media files?", sys_args, args):
+        if len(scopes) > 1 or scopes[0] == ["--all"]:
+            self._flash_validation("A CSV file is for one system. Click This one, and pick it in the sidebar.")
             return
-        self._run_cli("spindoctor", args)
+        path = self.filedialog.askopenfilename(
+            title="Pick the CSV file with the values", filetypes=[("CSV files", "*.csv"), ("All files", "*.*")])
+        if not path:
+            return
+        applying = self._global_apply_var.get()
+        if applying and not self.messagebox.askyesno(
+                "Edit the games in the file?", f"This gives the games of {scopes[0][1]} the values in "
+                                               f"{Path(path).name}. It can be undone in History.\n\nContinue?"):
+            return
+        report = self._batch_edit_report_var.get().strip()
+        self._run_cli("spindoctor", ["batch-edit", *scopes[0], "--from-csv", str(Path(path))]
+                      + (["--report", report] if report else []) + (["--apply"] if applying else []))
 
-    def _run_media_scan(self) -> None:
-        source = self._meta_scan_dir_var.get().strip()
-        if not source:
-            self._flash_validation("Pick the media folder to scan first.")
-            return
-        sys_args = self._meta_system_args()
-        if sys_args is None:
-            return
-        if not self._confirm_covers_more("Import local media", sys_args):
-            return
-        args = ["media-scan", source, *sys_args, "--action", self._meta_scan_action_var.get()]
-        if self._meta_scan_overwrite_var.get():
-            args.append("--overwrite")
-        if self._global_apply_var.get():
-            args.append("--apply")
-        self._run_cli("spindoctor", args)
+    # ── themes ────────────────────────────────────────────────────────────────
 
-    def _build_update_db_args(self, sys_args: list[str]) -> list[str]:
-        """Keep database synchronization within the selected game scope."""
-        args = ["update-db", *sys_args, *self._meta_game_args()]
-        if self._meta_remove_orphans_var.get():
-            args.append("--remove-orphans")
-        if self._meta_strip_variant_var.get():
-            args.append("--strip-variant-tags")
-        elif load_config().strip_variant_tags_in_display_name:
-            args.append("--keep-variant-tags")      # the box says so, the setting doesn't
-        if self._global_apply_var.get():
-            args.append("--apply")
-        return args
+    def _build_meta_themes(self, frame) -> None:
+        fold = Fold(self, frame, "Themes", hint="blank themes, and packs of HyperSpin's own art")
+        fold.frame.pack(fill="x")
+        body = fold.body
+        fill = self.ttk.LabelFrame(body, text="Blank themes that play the video", padding=(8, 2, 8, 6))
+        fill.pack(fill="x", pady=(0, 6))
+        self._help_text(
+            fill, text="A blank theme plays the video as large as the screen allows, in its own shape. Fill missing "
+                       "themes makes one for each video without a theme. The system's own theme is used for every "
+                       "game without one.").pack(fill="x")
+        self._meta_themes_line = self._responsive_label(fill, text="")
+        self._meta_themes_line.configure(style="Dim.TLabel")
+        self._meta_themes_line.pack(fill="x", pady=(0, 4))
+        row = self.ttk.Frame(fill)
+        row.pack(fill="x")
+        self.ttk.Button(row, text="Fill missing themes", command=self._run_theme_fill).pack(side="left")
+        self.ttk.Button(row, text="Fill the system's own theme", command=self._run_theme_default).pack(
+            side="left", padx=6)
 
-    def _run_update_db(self) -> None:
-        sys_args = self._meta_system_args()
-        if sys_args is None:
+        packs = self.ttk.LabelFrame(body, text="HyperSpin's own art, such as the button hints", padding=(8, 2, 8, 6))
+        packs.pack(fill="x")
+        row = self.ttk.Frame(packs)
+        row.pack(fill="x", pady=(2, 4))
+        self.ttk.Button(row, text="Look through the art…", command=self._show_theme_browser).pack(side="left")
+        self.ttk.Button(row, text="Use a theme pack…", command=self._show_theme_apply).pack(side="left", padx=6)
+        row = self.ttk.Frame(packs)
+        row.pack(fill="x")
+        self.ttk.Button(row, text="Make a theme pack…", command=self._make_theme_pack).pack(side="left")
+        self.ttk.Label(row, text="from").pack(side="left", padx=6)
+        self._theme_pack_var = self.tk.StringVar(value=_PACK_SCOPES[0])
+        self.ttk.Combobox(row, textvariable=self._theme_pack_var, values=list(_PACK_SCOPES), state="readonly",
+                          width=24).pack(side="left")
+        self.ttk.Label(row, text="Copies the art to a new folder.", style="Dim.TLabel").pack(side="left", padx=(10, 0))
+
+    def _run_theme_fill(self, *, default: bool = False) -> None:
+        scopes = self._meta_scopes()
+        if scopes is None or not self._confirm_covers_more(
+                "Filling the system's own theme" if default else "Filling missing themes", scopes[0]):
             return
-        args = self._build_update_db_args(sys_args)
-        self._run_cli("spindoctor", args)
+        options = [option for option, on in (("--verbose", self._global_verbose_var.get()),
+                                             ("--apply", self._global_apply_var.get())) if on]
+        self._run_steps([(scope[-1], ["theme-fill", *(["--default"] if default else []), *scope, *options])
+                         for scope in scopes], "The themes are filled.")
 
-    def _run_rl_ini_update(self) -> None:
-        """The Metadata page's Update RocketLauncher INIs: the chosen system,
-        or with All systems every one and the Main Menu's list."""
-        sys_args = self._meta_system_args()
-        if sys_args is None or not self._confirm_covers_more("Update RocketLauncher INIs", sys_args):
+    def _run_theme_default(self) -> None:
+        self._run_theme_fill(default=True)
+
+    def _make_theme_pack(self) -> None:
+        """Copy HyperSpin's own art into a new folder (`theme-pack-create`). An
+        export: it changes nothing in the cabinet, so it doesn't wait for Apply changes."""
+        chosen = self._theme_pack_var.get()
+        system = self._meta_system_var.get().strip()
+        if chosen == _PACK_SCOPES[2] and not system:
+            self._flash_validation("Pick a system in the sidebar first.")
             return
-        if sys_args != ["--all"]:
-            self._run_generate_config([*sys_args, "--no-main-menu"])
-        elif not self._global_apply_var.get() or self._meta_game_args() or self.messagebox.askyesno(
-            "Update RocketLauncher INIs?",
-            "All systems is on, so this updates the RocketLauncher settings of every system, and the "
-            "list of wheels on the Main Menu.\n\nContinue?",
-        ):
-            self._run_generate_config()
+        folder = self.filedialog.askdirectory(
+            title="Pick where to put the new theme pack", initialdir=str(Path.home()))
+        if not folder:
+            return
+        from ._utils import unique_path
 
-    def _run_generate_config(self, scope: Iterable[str] = ()) -> None:
-        args = ["generate-config", *scope]
-        if getattr(self, "_generate_overwrite_global_var", None) and self._generate_overwrite_global_var.get():
-            args.append("--overwrite-global")
-        if self._global_apply_var.get():
-            args.append("--apply")
-        self._run_cli("spindoctor", args)
+        target = {_PACK_SCOPES[1]: "frontend", _PACK_SCOPES[2]: system}.get(chosen, "")
+        pack = unique_path(Path(folder) / " ".join(filter(None, ("HyperSpin art", target))))
+        self._run_cli("spindoctor", ["theme-pack-create", str(pack)] + (["--target", target] if target else []))
+
+    # ── databases and backups ─────────────────────────────────────────────────
+
+    def _build_meta_backups(self, frame) -> None:
+        fold = self._meta_backups_fold = Fold(
+            self, frame, "Databases and backups", hint="the LaunchBox database, and earlier copies of a game list",
+            on_open=self._refresh_launchbox_age)
+        fold.frame.pack(fill="x")
+        body = fold.body
+        row = self.ttk.Frame(body)
+        row.pack(fill="x", pady=2)
+        self.ttk.Label(row, text="LaunchBox database:").pack(side="left")
+        self.ttk.Button(row, text="Update", command=self._run_launchbox_update).pack(side="right")
+        self._launchbox_age = self._responsive_label(row, text="Reading…")
+        self._launchbox_age.pack(side="left", fill="x", expand=True, padx=6)
+        self._meta_backups_line = self._responsive_label(body, text="")
+        self._meta_backups_line.pack(fill="x", pady=(8, 2))
+        row = self.ttk.Frame(body)
+        row.pack(fill="x")
+        self._sidecar_restore_buttons = getattr(self, "_sidecar_restore_buttons", [])
+        for text, command in (("Restore the game list…", self._meta_restore_db_from_backup),
+                              ("Restore RocketLauncher settings…", self._meta_restore_rl_ini_from_backup)):
+            button = self.ttk.Button(row, text=text, command=command)
+            button.pack(side="left", padx=(0, 6))
+            self._sidecar_restore_buttons.append(button)
+
+    def _refresh_launchbox_age(self) -> None:
+        def show(status: dict) -> None:
+            saved, index = status.get("zip"), status.get("index")
+            if status.get("index_error"):
+                text = "It can't be read. Click Update to download it again."
+            elif not index:
+                text = "Not downloaded yet. Lookups in LaunchBox need it (about 100 MB, no login)."
+            else:
+                built = str((saved or {}).get("modified") or index.get("built") or "")[:10]
+                text = f"{int(index.get('games', 0)):,} games, {_age_in_days(built)}."
+            self._launchbox_age.configure(text=text)
+
+        self._run_background(
+            lambda: self._cli_json(["launchbox-db", "status", "--json"]), show,
+            lambda exc: self._launchbox_age.configure(text=f"Could not look: {_cli_failure(exc)}"))
+
+    def _run_launchbox_update(self) -> None:
+        self._run_cli(
+            "spindoctor", ["launchbox-db", "update"] + (["--apply"] if self._global_apply_var.get() else []),
+            on_complete=lambda rc: self._refresh_launchbox_age() if rc == 0 else None)
 
     def _meta_restore_db_from_backup(self) -> None:
         """Restore the selected system's HyperSpin XML database from a .bak sidecar.
@@ -10632,7 +10952,8 @@ class _SpinDoctorGUI:
         xml_path = Path(cfg.databases_dir) / sys_name / f"{sys_name}.xml"
         self._restore_sidecar(
             xml_path,
-            note=f"All systems is on, but this is only for {sys_name}." if self._meta_all_var.get() else "",
+            note=f"More systems are picked, but this is only for {sys_name}."
+            if self._meta_scope_var.get() != "this" else "",
         )
 
     def _meta_restore_rl_ini_from_backup(self) -> None:
@@ -10657,8 +10978,7 @@ class _SpinDoctorGUI:
             return
         if not cfg.rocketlauncher_dir:
             self._flash_validation(
-                "RocketLauncher not configured — set rocketlauncher_dir in "
-                "the Setup tab first."
+                "Set the RocketLauncher folder in Setup first."
             )
             return
         settings_dir = Path(cfg.rocketlauncher_dir) / "Settings"
@@ -10667,388 +10987,735 @@ class _SpinDoctorGUI:
         ini_path = folder_ini if folder_ini.exists() else flat_ini
         self._restore_sidecar(
             ini_path,
-            note=f"All systems is on, but this is only for {sys_name}." if self._meta_all_var.get() else "",
+            note=f"More systems are picked, but this is only for {sys_name}."
+            if self._meta_scope_var.get() != "this" else "",
         )
-
-    # What the Metadata page's options do to what is there already.
-    _REPLACING_OPTIONS = (
-        ("--all-games", "Re-scrape already-complete entries too: replaces values that are filled in"),
-        ("--overwrite", "Overwrite existing files: replaces the media that is there, and keeps no copy of it"),
-        ("--remove-orphans", "Remove database entries that have no matching ROM"),
-        ("--strip-variant-tags", "Strip region/version tags from display names of new entries"),
-    )
-
-    def _one_game_fits(self, sys_args: list[str], game_args: list[str]) -> bool:
-        """False, and say why, when a game is picked while All systems is on."""
-        if sys_args != ["--all"] or not game_args:
-            return True
-        self._flash_validation(
-            f"All systems is on, but one game is picked ({game_args[1]}). Turn off All systems, or clear the game.")
-        return False
-
-    @staticmethod
-    def _systems_text(systems: list[str]) -> str:
-        return f"{len(systems)} system{'s' if len(systems) != 1 else ''}: {', '.join(systems[:10])}" + (
-            f" (+{len(systems) - 10} more)" if len(systems) > 10 else "")
-
-    def _confirm_replacing(self, title: str, sys_args: list[str], args: list[str],
-                           *, always: bool = False) -> bool:
-        """Ask before *args* writes with an option that replaces or removes
-        something (or *always*), naming those options, set elsewhere on the
-        page, and the systems it covers."""
-        game_args = self._meta_game_args()
-        if not self._one_game_fits(sys_args, game_args):
-            return False
-        options = [text for option, text in self._REPLACING_OPTIONS if option in args]
-        if "--apply" not in args or not (options or always):
-            return True
-        if sys_args != ["--all"]:
-            scope = f"{game_args[1]} on {sys_args[1]}" if game_args else f"every game of {sys_args[1]}"
-        else:
-            scope = self._systems_text(self._systems_to_scrape(load_config()))
-        return self.messagebox.askyesno(
-            title,
-            f"Apply changes is on. This covers {scope}.\n\n" + (
-                "These options are on:\n" + "\n".join(f"  · {o}" for o in options) if options
-                else "It only adds what is missing: no option that replaces or removes is on.")
-            + "\n\nContinue?",
-        )
-
-    @staticmethod
-    def _is_new_game(sys_args: list[str], game_args: list[str]) -> bool:
-        """Whether the picked game isn't in its system's database yet."""
-        if not game_args or sys_args == ["--all"]:
-            return False
-        try:
-            games = load_database(sys_args[1], load_config().databases_dir).games()
-        except (OSError, ValueError):       # the run says what is wrong with it
-            return False
-        return game_args[1] not in games
-
-    def _run_full_metadata_refresh(self) -> None:
-        """Chain update-db → fetch-meta → fetch-media, stopping on first error.
-
-        The database comes first: both downloads look up what it lists.
-        """
-        sys_args = self._meta_system_args()
-        if sys_args is None:
-            return
-
-        # Reuse the single-system Run path's builder so the chained
-        # version honors --source, --threshold, and --no-cache too.
-        # Earlier this composed a hand-rolled argv list that silently
-        # dropped those flags — users who set them and clicked "Full
-        # refresh" got a default-config run with no warning.
-        fetch_meta_args = self._build_fetch_meta_args(sys_args)
-        if fetch_meta_args is None:
-            return
-
-        fetch_media_args = self._build_fetch_media_args(sys_args)
-        if fetch_media_args is None:
-            return
-        update_db_args = self._build_update_db_args(sys_args)
-        if not self._confirm_replacing("Run full metadata refresh?", sys_args,
-                                       [*fetch_meta_args, *fetch_media_args, *update_db_args], always=True):
-            return
-
-        step_defs: list[tuple[str, list[str]]] = [
-            ("update-db",   update_db_args),
-            ("fetch-meta",  fetch_meta_args),
-            ("fetch-media", fetch_media_args),
-        ]
-        note = ""
-        if "--apply" not in update_db_args:
-            note = ("This preview leaves out games that are new: they are looked up once they are in the "
-                    "database. To add them and download everything, turn on Apply changes.\n")
-            if self._is_new_game(sys_args, self._meta_game_args()):
-                del step_defs[1:]       # the downloads would only say that it isn't there
-        total = len(step_defs)
-        if not self._chain_start(total):
-            return
-
-        def run_next(remaining: list[tuple[str, list[str]]], rc: int) -> None:
-            if rc != 0:
-                self._skip_rest_of_chain(rc)
-                return
-            if not remaining:
-                self._chain_end()
-                self._append_output(f"\nFull metadata refresh complete.\n{note}")
-                self._set_status("Full metadata refresh complete.")
-                return
-            step_num = total - len(remaining) + 1
-            self._chain_advance(step_num)
-            name, args = remaining[0]
-            self._set_status(f"Step {step_num}/{total}: {name}")
-            self._run_cli(
-                "spindoctor", args,
-                on_complete=lambda code: run_next(remaining[1:], code),
-            )
-
-        run_next(step_defs, 0)
 
     # ── Maintenance tab (formerly Curate) ─────────────────────────────────────
 
     def _build_maintenance_tab(self, parent):
         frame = self.ttk.Frame(parent, padding=12)
+        self._build_extra_copies(frame)
+        self._build_ignored_games(frame)
+        self._build_free_space(frame)
+        self._when_shown("Maintenance", self._refresh_maintenance)
+        return frame
 
-        # ── Step 1 — Curate region/revision variants ─────────────────────────
-        cur_frame = self.ttk.LabelFrame(frame, text="Remove duplicate region and revision variants")
-        cur_frame.pack(fill="x", pady=(4, 4))
+    def _refresh_maintenance(self) -> None:
+        self._refresh_curate_undo()
+        self._refresh_ignored()
 
-        cur_top = self.ttk.Frame(cur_frame)
-        cur_top.pack(fill="x", padx=6, pady=2)
+    def _run_with_file_list(self, args: list[str], files: Iterable, done: Callable[[int], None]) -> bool:
+        """Run *args* for exactly *files*, which ``--files-from`` reads from a list."""
+        handle, list_file = tempfile.mkstemp(prefix="spindoctor-files-", suffix=".txt")
+        with os.fdopen(handle, "w", encoding="utf-8-sig") as out:
+            out.write("\n".join(str(path) for path in files))
+        atexit.register(Path(list_file).unlink, missing_ok=True)
+
+        def finished(rc: int) -> None:
+            Path(list_file).unlink()
+            done(rc)
+
+        if self._run_cli("spindoctor", [*args, "--files-from", list_file], on_complete=finished):
+            return True
+        Path(list_file).unlink()
+        return False
+
+    # ── extra copies of the same game ─────────────────────────────────────────
+
+    def _build_extra_copies(self, frame) -> None:
+        box = self.ttk.LabelFrame(frame, text="Extra copies of the same game", padding=(8, 4, 8, 6))
+        box.pack(fill="x", pady=(0, 8))
         self._curate_system_var = self.tk.StringVar()
         self._curate_all_var = self.tk.BooleanVar(value=False)
-        self._sidebar_system_row(
-            cur_top, self._curate_system_var, all_var=self._curate_all_var,
-        ).pack(side="left")
-        self.ttk.Checkbutton(
-            cur_top, text="All systems", variable=self._curate_all_var,
-        ).pack(side="left", padx=6)
-
-        cur_regions_label = self.ttk.Frame(cur_frame)
-        cur_regions_label.pack(fill="x", padx=6, pady=(4, 0))
-        self.ttk.Label(
-            cur_regions_label,
-            text="Regions to prefer (none checked = use config default):",
-        ).pack(side="left")
-        cur_regions_grid = self.ttk.Frame(cur_frame)
-        cur_regions_grid.pack(fill="x", padx=6, pady=(2, 2))
-        _CURATE_REGIONS = [
-            "USA", "World", "Europe", "Japan",
-            "Korea", "Brazil", "Australia", "Spain",
-            "France", "Germany", "Italy",
-        ]
-        # Restore the last-picked region set from config (non-destructive
-        # preference). Empty list = no rows checked = fall back to
-        # config.region_preferences at run time.
-        try:
-            _persisted_regions = set(
-                getattr(load_config(), "gui_curate_regions", []) or []
-            )
-        except Exception:  # noqa: BLE001
-            _persisted_regions = set()
-        self._curate_region_vars: dict[str, "tk_mod.BooleanVar"] = {}  # noqa: F821
-        for col, region in enumerate(_CURATE_REGIONS):
-            var = self.tk.BooleanVar(value=region in _persisted_regions)
-            self._curate_region_vars[region] = var
-            var.trace_add(
-                "write",
-                lambda *_a: self._persist_meta_pref(
-                    "gui_curate_regions",
-                    [r for r, v in self._curate_region_vars.items() if v.get()],
-                ),
-            )
-            self.ttk.Checkbutton(
-                cur_regions_grid, text=region, variable=var,
-            ).grid(row=0, column=col, sticky="w", padx=(0, 6))
-
-        cur_opts = self.ttk.Frame(cur_frame)
-        cur_opts.pack(fill="x", padx=6, pady=2)
-        self.ttk.Label(cur_opts, text="Prefer revision").pack(side="left")
         self._curate_revision_var = self.tk.StringVar(value="latest")
-        self.ttk.Combobox(
-            cur_opts, textvariable=self._curate_revision_var,
-            values=["latest", "oldest"], state="readonly", width=8,
-        ).pack(side="left", padx=4)
-
-        cur_flags = self.ttk.Frame(cur_frame)
-        cur_flags.pack(fill="x", padx=6, pady=2)
         self._curate_proto_var = self.tk.BooleanVar(value=False)
-        self.ttk.Checkbutton(
-            cur_flags, text="Treat prototypes as candidates",
-            variable=self._curate_proto_var,
-        ).pack(side="left")
-        self.ttk.Label(cur_flags, text="Action").pack(side="left", padx=(20, 0))
-        self._curate_action_var = self.tk.StringVar(value="archive")
-        _curate_action_combo = self.ttk.Combobox(
-            cur_flags, textvariable=self._curate_action_var,
-            values=["archive", "delete"], state="readonly", width=10,
-        )
-        _curate_action_combo.pack(side="left", padx=4)
-        _attach_tooltip(
-            _curate_action_combo,
-            "archive (default, recommended): retired ROMs are moved to "
-            "a _retired folder beside them, and 'Undo most recent curate' "
-            "brings them back. "
-            "delete: ROMs are permanently removed from disk with no "
-            "undo path. Pick delete only when you've already curated "
-            "the system once and confirmed the archive is correct.",
-            self.tk,
-        )
-        self._responsive_label(
-            cur_frame,
-            text="Archive moves duplicates into the system's _retired folder, where Undo can bring them back. Delete permanently removes ROMs.",
-        ).pack(fill="x", padx=6, pady=(0, 2))
+        try:
+            self._curate_regions = list(load_config().gui_curate_regions or [])
+        except Exception:  # noqa: BLE001 - a broken config is reported by the run
+            self._curate_regions = []
 
-        cur_btns = self.ttk.Frame(cur_frame)
-        cur_btns.pack(anchor="w", padx=6, pady=(4, 6))
-        self.ttk.Button(
-            cur_btns, text="Preview (interactive)",
-            command=self._show_curate_preview,
-        ).pack(side="left")
-        self.ttk.Button(
-            cur_btns, text="Archive or delete duplicates", command=self._run_curate,
-        ).pack(side="left", padx=6)
-        self.ttk.Button(
-            cur_btns, text="Undo most recent curate",
-            command=self._run_curate_undo,
-        ).pack(side="left", padx=6)
-        self.ttk.Button(
-            cur_btns, text="List manifests",
-            command=lambda: self._run_cli(
-                "spindoctor", ["curate", "--list-manifests"],
-            ),
-        ).pack(side="left", padx=6)
-
-        # ── cleanup ──────────────────────────────────────────────────────────
-        cln_frame = self.ttk.LabelFrame(frame, text="Cache cleanup")
-        cln_frame.pack(fill="x", pady=(4, 4))
-
-        # Category checkboxes — safe ones pre-checked, unsafe unchecked.
-        cln_cats_frame = self.ttk.Frame(cln_frame)
-        cln_cats_frame.pack(fill="x", padx=6, pady=(4, 2))
-        self._cleanup_cat_vars: dict[str, "tk.BooleanVar"] = {}  # noqa: F821
-        safe_cats  = [(k, lbl) for k, lbl, s in _CLEANUP_CATEGORIES if s]
-        unsafe_cats = [(k, lbl) for k, lbl, s in _CLEANUP_CATEGORIES if not s]
-        cols = 3
-        for i, (key, lbl) in enumerate(safe_cats):
-            var = self.tk.BooleanVar(value=key not in _HAND_MADE_CATEGORIES)
-            self._cleanup_cat_vars[key] = var
-            self.ttk.Checkbutton(
-                cln_cats_frame, text=lbl, variable=var,
-            ).grid(row=i // cols, column=i % cols, sticky="w", padx=4, pady=1)
-
-        unsafe_row = (len(safe_cats) + cols - 1) // cols
-        self.ttk.Label(
-            cln_cats_frame,
-            text="Unsafe (removes undo/recovery options):",
-            foreground=_FG_DIMMER,
-        ).grid(row=unsafe_row, column=0, columnspan=cols, sticky="w",
-               padx=4, pady=(6, 1))
-        unsafe_row += 1
-        for i, (key, lbl) in enumerate(unsafe_cats):
-            var = self.tk.BooleanVar(value=False)
-            self._cleanup_cat_vars[key] = var
-            # ttk.Checkbutton has no `-foreground` constructor option;
-            # the gray tint comes from the Unsafe.TCheckbutton style
-            # configured in __init__.
-            self.ttk.Checkbutton(
-                cln_cats_frame, text=lbl, variable=var,
-                style="Unsafe.TCheckbutton",
-            ).grid(row=unsafe_row + i // cols, column=i % cols,
-                   sticky="w", padx=4, pady=1)
-
-        cln_opts = self.ttk.Frame(cln_frame)
-        cln_opts.pack(fill="x", padx=6, pady=(4, 2))
-        self.ttk.Label(cln_opts, text="Older than (days, 0 = any age)").pack(
-            side="left",
-        )
-        self._cleanup_older_var = self.tk.StringVar(value="30")
-        self.ttk.Spinbox(
-            cln_opts, from_=0, to=365, textvariable=self._cleanup_older_var,
-            width=6,
-        ).pack(side="left", padx=6)
-        cln_reset_row = self.ttk.Frame(cln_frame)
-        cln_reset_row.pack(anchor="w", padx=6, pady=(0, 2))
-        self.ttk.Button(
-            cln_reset_row, text="Reset to defaults",
-            command=self._cleanup_reset_cats,
-        ).pack(side="left")
-
-        cln_btns = self.ttk.Frame(cln_frame)
-        cln_btns.pack(anchor="w", padx=6, pady=(4, 6))
-        self.ttk.Button(
-            cln_btns, text="Check cache status",
-            command=lambda: self._run_cli("spindoctor", ["cleanup", "audit"]),
-        ).pack(side="left")
-        self.ttk.Button(
-            cln_btns, text="Clean up caches",
-            command=self._run_cleanup,
-        ).pack(side="left", padx=6)
-
-        # ── ignore ───────────────────────────────────────────────────────────
-        ign_frame = self.ttk.LabelFrame(frame, text="Ignore list")
-        ign_frame.pack(fill="x", pady=(4, 4))
-        ign_top = self.ttk.Frame(ign_frame)
-        ign_top.pack(fill="x", padx=6, pady=2)
-        self.ttk.Label(ign_top, text="System (blank = global)").pack(side="left")
-        self._ignore_system_var = self.tk.StringVar()
-        self._ignore_system_combo = self.ttk.Combobox(
-            ign_top, textvariable=self._ignore_system_var,
-            state="readonly", width=24,
-        )
-        self._ignore_system_combo.pack(side="left", padx=6)
-        self._ignore_system_combo.bind(
-            "<<ComboboxSelected>>", lambda _e: self._refresh_ignore_games(),
-        )
-        self.ttk.Label(ign_top, text="Game name").pack(side="left", padx=(10, 0))
-        self._ignore_game_var = self.tk.StringVar()
-        self._ignore_game_combo = self.ttk.Combobox(
-            ign_top, textvariable=self._ignore_game_var,
-            state="normal", width=30,
-        )
-        self._ignore_game_combo.pack(side="left", padx=6)
-        self.ttk.Button(
-            ign_top, text="↻", width=3,
-            command=self._refresh_ignore_games,
-        ).pack(side="left")
-
-        ign_btns = self.ttk.Frame(ign_frame)
-        ign_btns.pack(anchor="w", padx=6, pady=(4, 6))
-        self.ttk.Button(
-            ign_btns, text="Add to ignore",
-            command=lambda: self._run_ignore("add"),
-        ).pack(side="left")
-        self.ttk.Button(
-            ign_btns, text="Remove from ignore",
-            command=lambda: self._run_ignore("remove"),
-        ).pack(side="left", padx=6)
-        self.ttk.Button(
-            ign_btns, text="List entries",
-            command=self._run_ignore_list,
-        ).pack(side="left", padx=6)
-        self.ttk.Button(
-            ign_btns, text="View / un-ignore",
-            command=self._show_ignore_viewer,
-        ).pack(side="left", padx=6)
-
-        # ── match cache ──────────────────────────────────────────────────────
-        # Cached scraper-match decisions live in ~/.spindoctor/match_cache/.
-        # After fetch-meta the user's pick for each game is remembered so
-        # re-running fetch-meta doesn't re-prompt. List shows the cache;
-        # Clear wipes it so games get re-evaluated (e.g. after scraper
-        # data improves). Doctor already prunes stale cache entries;
-        # this surface is for deliberate full resets.
-        match_frame = self.ttk.LabelFrame(frame, text="Metadata-match cache")
-        match_frame.pack(fill="x", pady=(4, 4))
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", pady=2)
+        self._sidebar_system_row(row, self._curate_system_var, all_var=self._curate_all_var).pack(side="left")
+        self.ttk.Checkbutton(row, text="All systems", variable=self._curate_all_var).pack(side="left", padx=12)
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", pady=2)
+        self.ttk.Button(row, text="Change…", command=self._show_curate_order).pack(side="right")
+        self._curate_line = self._responsive_label(row, text="")
+        self._curate_line.pack(side="left", fill="x", expand=True)
+        self._show_curate_line()
         self._help_text(
-            match_frame,
-            text="Clear saved scraper matches for one system or all systems to choose fresh results. Health Check repair already removes stale entries.",
-        ).pack(fill="x", padx=6, pady=(2, 4))
+            box, text="Of each game with several copies, such as one per region, the best one stays. You see the "
+                      "others in a list first. They move to a _retired folder beside them, and Undo brings them back.",
+        ).pack(fill="x")
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", pady=(6, 2))
+        self.ttk.Button(row, text="Find extra copies", style="Main.TButton", command=self._show_extra_copies).pack(
+            side="left")
+        self._curate_undo_btn = self.ttk.Button(
+            row, text="Undo", state="disabled", command=self._run_curate_undo)
+        self._curate_undo_btn.pack(side="left", padx=6)
+        self._curate_runs_btn = self.ttk.Button(
+            row, text="Earlier runs…", state="disabled", command=self._show_curate_runs)
+        self._curate_runs_btn.pack(side="left")
 
-        match_row = self.ttk.Frame(match_frame)
-        match_row.pack(fill="x", padx=6, pady=2)
-        self.ttk.Label(match_row, text="System (blank = all)").pack(side="left")
-        self._match_system_var = self.tk.StringVar()
-        self._match_system_combo = self.ttk.Combobox(
-            match_row, textvariable=self._match_system_var,
-            state="readonly", width=24,
-        )
-        self._match_system_combo.pack(side="left", padx=6)
+    def _curate_region_list(self, picked: Iterable[str]) -> list[str]:
+        """Every region in the order copies are kept, with *picked* first."""
+        from . import curate as curate_mod
 
-        match_btns = self.ttk.Frame(match_frame)
-        match_btns.pack(anchor="w", padx=6, pady=(4, 6))
-        self.ttk.Button(
-            match_btns, text="List cached matches",
-            command=self._match_list,
-        ).pack(side="left")
-        self.ttk.Button(
-            match_btns, text="Clear cache",
-            command=self._match_clear,
-        ).pack(side="left", padx=6)
+        order = curate_mod.region_order(picked, load_config())
+        # Curate goes by the file name where it has no order, and so by the alphabet.
+        return order + [region for region in _CURATE_REGIONS if region not in order]
 
-        return frame
+    def _show_curate_line(self) -> None:
+        text = f"Keep first: {', '.join(self._curate_region_list(self._curate_regions)[:4])}."
+        if self._curate_revision_var.get() == "oldest":
+            text += " Then the oldest version."
+        if self._curate_proto_var.get():
+            text += " Prototypes count too."
+        self._curate_line.configure(text=text)
+
+    def _show_curate_order(self) -> None:
+        """Choose which copy of a game stays."""
+        win = self.tk.Toplevel(self.root)
+        win.title("Which copy to keep")
+        win.transient(self.root)
+        self._fit_geometry(win, 460, 520)
+        self.ttk.Label(
+            win, padding=(12, 10, 12, 4), justify="left", wraplength=self._px(430),
+            text="Of each game, the copy from the region highest on this list stays. A copy your wheel lists goes "
+                 "before one it doesn't.").pack(anchor="w")
+        btns = self.ttk.Frame(win, padding=(12, 4, 12, 12))
+        btns.pack(side="bottom", fill="x")
+        revision = self.tk.StringVar(
+            master=win, value="Oldest" if self._curate_revision_var.get() == "oldest" else "Newest")
+        proto = self.tk.BooleanVar(master=win, value=self._curate_proto_var.get())
+        self.ttk.Checkbutton(
+            win, text="A prototype, demo, or beta can be the one that stays", variable=proto,
+        ).pack(side="bottom", anchor="w", padx=12, pady=(2, 6))
+        row = self.ttk.Frame(win)
+        row.pack(side="bottom", fill="x", padx=12, pady=2)
+        self.ttk.Label(row, text="Of two versions from one region, keep the").pack(side="left")
+        self.ttk.Combobox(row, textvariable=revision, values=["Newest", "Oldest"], state="readonly", width=9).pack(
+            side="left", padx=6)
+        middle = self.ttk.Frame(win)
+        middle.pack(fill="both", expand=True, padx=12, pady=4)
+        table = Table(self, middle, [("region", "Region", 200, True)], height=14)
+        side = self.ttk.Frame(middle)
+        side.pack(side="right", fill="y", padx=(6, 0))
+        table.frame.pack(side="left", fill="both", expand=True)
+        order = self._curate_region_list(self._curate_regions)
+
+        def show(pick: str = "") -> None:
+            table.fill([(region, (f"{number}. {region}",)) for number, region in enumerate(order, 1)])
+            if pick:
+                table.tree.selection_set(pick)
+                table.tree.focus(pick)
+                table.tree.see(pick)
+
+        def move(by: int) -> None:
+            picked = table.tree.selection()
+            if not picked:
+                self._flash_validation("Click a region in the list first.")
+                return
+            at = order.index(picked[0])
+            order.insert(min(max(at + by, 0), len(order) - 1), order.pop(at))
+            show(picked[0])
+
+        def usual() -> None:
+            order[:] = self._curate_region_list([])
+            show()
+
+        def done() -> None:
+            # Only as many as it takes: the rest follows by itself.
+            self._curate_regions = next(
+                (order[:count] for count in range(len(order)) if self._curate_region_list(order[:count]) == order), order)
+            self._persist_meta_pref("gui_curate_regions", list(self._curate_regions))
+            self._curate_revision_var.set("oldest" if revision.get() == "Oldest" else "latest")
+            self._curate_proto_var.set(proto.get())
+            self._show_curate_line()
+            win.destroy()
+
+        show(order[0])
+        for text, command in (("Up", lambda: move(-1)), ("Down", lambda: move(1)), ("Usual order", usual)):
+            self.ttk.Button(side, text=text, command=command).pack(fill="x", pady=(0, 4))
+        self.ttk.Button(btns, text="Cancel", command=win.destroy).pack(side="right")
+        self.ttk.Button(btns, text="Use these", style="Main.TButton", command=done).pack(side="right", padx=6)
+        table.tree.focus_set()
+
+    def _curate_system_args(self) -> Optional[list[str]]:
+        if self._curate_all_var.get():
+            return ["--all"]
+        system = self._curate_system_var.get().strip()
+        if not system:
+            self._flash_validation("Pick a system in the sidebar or check All systems first.")
+            return None
+        return ["--system", system]
+
+    def _curate_options(self) -> list[str]:
+        args = ["--prefer-revision", self._curate_revision_var.get()]
+        if self._curate_regions:
+            args += ["--regions", ",".join(self._curate_regions)]
+        if self._curate_proto_var.get():
+            args.append("--include-proto")
+        return args
+
+    def _show_extra_copies(self) -> None:
+        """List what ``curate`` would take away, and archive the files still checked.
+
+        Unchecking one is remembered (``curate_keep_files``), so the CLI leaves
+        that file alone too.
+        """
+        sys_args = self._curate_system_args()
+        if sys_args is None:
+            return
+        every, args = sys_args == ["--all"], ["curate", *sys_args, *self._curate_options()]
+        picks = {"preferences": list(self._curate_regions),
+                 "prefer_revision_latest": self._curate_revision_var.get() == "latest",
+                 "prefer_no_proto": not self._curate_proto_var.get()}
+        win = self.tk.Toplevel(self.root)
+        win.title(f"Extra copies: {'all systems' if every else sys_args[1]}")
+        self._fit_geometry(win, 900, 600)
+        win.transient(self.root)
+        line = self._responsive_label(win, text="This can take a while with many games.")
+        line.pack(fill="x", padx=12, pady=(10, 4))
+        btns = self.ttk.Frame(win, padding=(12, 4, 12, 12))
+        btns.pack(side="bottom", fill="x")
+        # {row: (system, game, file)}: a disc game goes or stays as a whole.
+        extra: dict[str, tuple] = {}
+        going: dict[str, bool] = {}
+
+        def said(row: str) -> str:
+            return "Goes" if going[row] else "Stays, your choice"
+
+        def why(group, path: Path) -> str:
+            # Without the "keep" or "retire" in front, which the column before says.
+            return group.reasons.get(path.name, "").partition(" — ")[2]
+
+        def count() -> None:
+            go.configure(text=f"Archive {_number_of(sum(going.values()), 'checked file')}")
+
+        def ticked() -> None:
+            on = set(table.checked())
+            games = {extra[row][:2] for row in extra if (row in on) != going[row]}
+            toggled: dict[str, dict] = {}
+            for row, (system, game, path) in extra.items():
+                if (system, game) in games:
+                    going[row] = not going[row]
+                    table.set_checked(row, going[row])
+                    table.tree.set(row, "what", said(row))
+                    toggled.setdefault(system, {})[path] = going[row]
+            for system, files in toggled.items():
+                self._remember_curate_choices(system, files)
+            count()
+
+        table = Table(self, win, [("file", "File", 380, True), ("what", "What happens", 130), ("why", "Why", 300)],
+                      height=18, selectmode="extended", checks=True, on_check=ticked, empty="Looking for extra copies…")
+        table.frame.pack(fill="both", expand=True, padx=12, pady=4)
+        go = self.ttk.Button(btns, text="Archive checked files", style="Main.TButton", state="disabled",
+                             command=lambda: self._archive_copies(win, args, [extra[r][2] for r in extra if going[r]]))
+        go.pack(side="left")
+        self.ttk.Button(btns, text="Close", command=win.destroy).pack(side="right")
+
+        def work() -> tuple:
+            from . import curate as curate_mod
+
+            cfg = load_config()
+            systems = self._systems_to_scrape(cfg) if every else [sys_args[1]]
+            return curate_mod.find_extra_copies(cfg, systems, **picks)
+
+        def show(result: tuple) -> None:
+            if not win.winfo_exists():
+                return
+            found, unread = result
+            rows, plain, tags = [], [], {}
+            for number, (system, group) in enumerate(found):
+                rows.append((f"title{number}", (f"{group.title}  ({system})" if every else group.title, "", "")))
+                rows.append((f"keep{number}", (f"      {group.keep.name}", "Stays", why(group, group.keep))))
+                plain += [f"title{number}", f"keep{number}"]
+                tags[f"keep{number}"] = "ok"
+                for path in sorted([*group.retire, *group.spared], key=lambda p: p.name.lower()):
+                    row = f"extra{len(extra)}"
+                    extra[row] = (system, (number, group.part_of.get(path, path)), path)
+                    going[row] = path in group.retire
+                    rows.append((row, (f"      {path.name}", said(row), why(group, path))))
+            table.set_empty("No game has extra copies." if not unread else "Nothing could be looked through.")
+            table.fill(rows, checked=[row for row in going if going[row]], plain=plain, tags=tags)
+            text = (f"{_number_of(len(found), 'game')} with extra copies. The checked files move to a "
+                    "_retired folder beside them. Uncheck a file to keep it: that is remembered." if found else "")
+            if unread:
+                text += (" " if text else "") + "Left alone, as these can't be read: " + "; ".join(
+                    f"{system} ({why})" for system, why in unread.items())
+            line.configure(text=text)
+            count()
+            go.configure(state="normal" if extra else "disabled")
+
+        def failed(exc) -> None:
+            if win.winfo_exists():
+                line.configure(text="")
+                table.set_empty(f"Could not look: {exc}")
+
+        self._run_background(work, show, failed)
+
+    def _remember_curate_choices(self, system: str, toggled: dict) -> None:
+        """Save for the next run which files were just ticked or unticked:
+        ``{path: ticked}``. Only those: another open list has its own."""
+        names = {path.name.casefold() for path in toggled}
+        try:
+            cfg = load_config()
+            keep = [name for name in cfg.curate_keep_files.pop(system, []) if name.casefold() not in names]
+            keep += [path.name for path, ticked in toggled.items() if not ticked]
+            if keep:
+                cfg.curate_keep_files[system] = keep
+            save_config(cfg)
+        except Exception as exc:  # noqa: BLE001 — the window's own button still follows the ticks
+            self._report_action_error(
+                "extra copies", "Your choice couldn't be saved",
+                f"The next list won't know about it. {type(exc).__name__}: {exc}",
+            )
+
+    def _archive_copies(self, win, args: list[str], files: list) -> None:
+        """Run ``curate`` for exactly *files*, as a preview or for real."""
+        if not files:
+            self._flash_validation("Nothing is checked. Check the files that may go.")
+            return
+        if self._refused_as_busy():
+            return
+        applying = self._global_apply_var.get()
+        if applying:
+            if not self.messagebox.askyesno(
+                "Archive the extra copies?",
+                f"This moves {_number_of(len(files), 'file')} into a _retired folder beside "
+                f"{'it' if len(files) == 1 else 'them'}. Undo on the Maintenance page brings them back.\n\nContinue?",
+                parent=win,
+            ):
+                return
+            args = [*args, "--yes", "--apply"]
+
+        def done(_rc: int) -> None:
+            if not applying:
+                return
+            self._refresh_curate_undo()
+            if win.winfo_exists():
+                win.destroy()       # what it shows is no longer on disk
+
+        self._run_with_file_list(args, files, done)
+
+    # undo an archive run
+
+    def _refresh_curate_undo(self) -> None:
+        def read() -> tuple:
+            from . import curate as curate_mod
+
+            return ([curate_mod.manifest_summary(path) for path in curate_mod.latest_run_manifests()],
+                    len(curate_mod.list_manifests()))
+
+        def show(found: tuple) -> None:
+            last, count = found
+            self._curate_undo_btn.configure(text=_undo_text(last), state="normal" if last else "disabled")
+            self._curate_runs_btn.configure(state="normal" if count else "disabled")
+
+        self._run_background(
+            read, show, lambda _exc: self._curate_undo_btn.configure(text="Undo: could not read the record"))
+
+    def _run_curate_undo(self) -> None:
+        from . import curate as curate_mod
+
+        self._undo_curate(curate_mod.latest_run_manifests(), ["curate", "--undo"], self._refresh_curate_undo)
+
+    def _undo_curate(self, manifests: list, args: list[str], done: Callable[[], None], parent=None) -> None:
+        from . import curate as curate_mod
+
+        if not manifests:
+            self._flash_validation("Nothing to undo: no archived ROMs are on record.")
+            return
+        if self.messagebox.askyesno(
+            "Put these back?",
+            "This moves the archived files back to their system folders:\n\n"
+            + "\n".join(f"• {curate_mod.describe_manifest(m)}" for m in manifests)
+            + "\n\nIt happens right away, also with Apply changes off: undo has no preview.\n\nContinue?",
+            parent=parent or self.root,
+        ):
+            self._run_cli("spindoctor", args, on_complete=lambda _rc: done())
+
+    def _show_curate_runs(self) -> None:
+        """Every archive run that can be undone, one line per system."""
+        win = self.tk.Toplevel(self.root)
+        win.title("Earlier runs")
+        win.transient(self.root)
+        self._fit_geometry(win, 560, 420)
+        self.ttk.Label(
+            win, padding=(12, 10, 12, 4), justify="left", wraplength=self._px(530),
+            text="A run that covered several systems has a line for each. Undo takes back the line you click.",
+        ).pack(anchor="w")
+        btns = self.ttk.Frame(win, padding=(12, 4, 12, 12))
+        btns.pack(side="bottom", fill="x")
+        table = Table(self, win, [("system", "System", 240, True), ("when", "When", 140), ("files", "Files", 70)],
+                      height=14, empty="Reading…")
+        table.frame.pack(fill="both", expand=True, padx=12, pady=4)
+
+        def read() -> list:
+            from . import curate as curate_mod
+
+            return [(str(path), curate_mod.manifest_summary(path)) for path in reversed(curate_mod.list_manifests())]
+
+        def show(runs: list) -> None:
+            if win.winfo_exists():
+                table.set_empty("Nothing is left to undo.")
+                table.fill([(path, (info["system"] or "Unknown", _run_time(info["timestamp"]), info["count"]))
+                            for path, info in runs])
+
+        def refresh() -> None:
+            self._refresh_curate_undo()
+            self._run_background(read, show, lambda exc: table.set_empty(f"Could not read them: {exc}"))
+
+        def undo(_event=None) -> None:
+            picked = table.tree.selection()
+            if not picked:
+                self._flash_validation("Click a run in the list first.")
+                return
+            self._undo_curate([Path(picked[0])], ["curate", "--undo", "--manifest", picked[0]], refresh, win)
+
+        table.tree.bind("<Return>", undo)
+        self.ttk.Button(btns, text="Undo this one", style="Main.TButton", command=undo).pack(side="left")
+        self.ttk.Button(btns, text="Close", command=win.destroy).pack(side="right")
+        refresh()
+
+    # ── ignored games ─────────────────────────────────────────────────────────
+
+    def _build_ignored_games(self, frame) -> None:
+        box = self.ttk.LabelFrame(frame, text="Ignored games", padding=(8, 4, 8, 6))
+        box.pack(fill="x", pady=(0, 8))
+        self._help_text(
+            box, text="Checks and downloads leave these games out, and they never count as an extra copy.",
+        ).pack(fill="x")
+        self._ignored_table = Table(
+            self, box, [("game", "Game", 320, True), ("system", "System", 220)], height=8, selectmode="extended",
+            empty="Reading…")
+        self._ignored_table.frame.pack(fill="x", pady=(2, 4))
+        self._ignored_table.tree.bind("<Delete>", lambda _e: self._remove_ignored())
+        self.ttk.Button(box, text="Remove selected", command=self._remove_ignored).pack(anchor="w", pady=2)
+        self._ignore_system_var = self.tk.StringVar()
+        self._ignore_game_var = self.tk.StringVar()
+        self._ignore_every_var = self.tk.BooleanVar(value=False)
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", pady=(8, 2))
+        self.ttk.Label(row, text="Game").pack(side="left")
+        self._ignore_game_combo = self.ttk.Combobox(row, textvariable=self._ignore_game_var, state="normal", width=42)
+        self._ignore_game_combo.pack(side="left", padx=6)
+        self._ignore_game_combo.bind("<Return>", lambda _e: self._add_ignored())
+        self.ttk.Button(row, text="Add", command=self._add_ignored).pack(side="left")
+        every = self.ttk.Checkbutton(box, variable=self._ignore_every_var)
+        every.pack(anchor="w", pady=(2, 0))
+
+        def name_system(*_a) -> None:
+            system = self._ignore_system_var.get()
+            every.configure(text="On every wheel" + (f", not only {system}" if system else ""))
+
+        self._ignore_system_var.trace_add("write", name_system)
+        name_system()
+
+    def _refresh_ignored(self) -> None:
+        def show(lists: dict) -> None:
+            self._ignored_table.set_empty("No game is ignored.")
+            self._ignored_table.fill([
+                (f"{system}:{game}", (game, "Every wheel" if system == "_global" else system))
+                for system in sorted(lists, key=lambda name: (name == "_global", name.casefold()))
+                for game in sorted(lists[system], key=str.casefold)])
+
+        self._run_background(
+            lambda: load_config().ignore_lists, show,
+            lambda exc: self._ignored_table.set_empty(f"Could not read them: {exc}"))
+
+    def _add_ignored(self) -> None:
+        game = self._ignore_game_var.get().strip()
+        system = self._ignore_system_var.get().strip()
+        if not game:
+            self._flash_validation("Pick or type a game first.")
+            return
+        if not system and not self._ignore_every_var.get():
+            self._flash_validation("Pick a system in the sidebar, or check On every wheel.")
+            return
+        where = [] if self._ignore_every_var.get() else ["--system", system]
+
+        def done(rc: int) -> None:
+            if rc == 0:
+                self._ignore_game_var.set("")
+                self._refresh_ignored()
+
+        self._run_cli("spindoctor", _with_names(["ignore", "add"], [game], where), on_complete=done)
+
+    def _remove_ignored(self) -> None:
+        picked: dict[str, list[str]] = {}
+        for row in self._ignored_table.tree.selection():
+            system, _, game = row.partition(":")
+            picked.setdefault(system, []).append(game)
+        if not picked:
+            self._flash_validation("Click a game in the list first.")
+            return
+        steps = [("ignored games", _with_names(
+            ["ignore", "remove"], games, [] if system == "_global" else ["--system", system]))
+            for system, games in picked.items()]
+        self._run_steps(steps, "The games are no longer ignored.", after=self._refresh_ignored)
+
+    # ── free up space ─────────────────────────────────────────────────────────
+
+    def _build_free_space(self, frame) -> None:
+        box = self.ttk.LabelFrame(frame, text="Free up space", padding=(8, 4, 8, 6))
+        box.pack(fill="x")
+        self._cleanup_older_var = self.tk.StringVar(value="30")
+        self._cleanup_keep_var = self.tk.StringVar(value="")
+        # {group: the kinds picked in it}, and {kind: (files, bytes)} once they are counted.
+        self._cleanup_picked = {group: set(kinds) for group, kinds in _CLEANUP_GROUPS.items()}
+        self._cleanup_sizes: dict[str, tuple] = {}
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", pady=2)
+        self.ttk.Label(row, text="Older than").pack(side="left")
+        days = self.ttk.Spinbox(row, from_=0, to=365, textvariable=self._cleanup_older_var, width=6)
+        days.pack(side="left", padx=6)
+        days.bind("<Return>", lambda _e: self._check_cleanup_sizes())
+        self.ttk.Label(row, text="days (0: any age)").pack(side="left")
+        self._cleanup_check_btn = self.ttk.Button(row, text="Check sizes", command=self._check_cleanup_sizes)
+        self._cleanup_check_btn.pack(side="left", padx=12)
+        self._cleanup_table = Table(
+            self, box, [("what", "What", 250), ("size", "Size", 90), ("note", "If you delete them", 260, True)],
+            height=3, checks=True)
+        self._cleanup_table.frame.pack(fill="x", pady=(2, 4))
+        self._show_cleanup_rows(checked=[next(iter(_CLEANUP_GROUPS))])
+        for var in (self._cleanup_older_var, self._cleanup_keep_var):
+            var.trace_add("write", lambda *_a: self._forget_cleanup_sizes())
+        self._responsive_label(
+            box, text="Backups and undo records includes the dated .bak files in your backup folder. Full backups stay.",
+        ).pack(fill="x", pady=(0, 2))
+        self._cleanup_keep_line = self._responsive_label(box, text="")
+        self._cleanup_keep_line.configure(style="Dim.TLabel")
+        row = self.ttk.Frame(box)
+        row.pack(fill="x", pady=(2, 0))
+        self._cleanup_go_row = row
+        self.ttk.Button(row, text="Clean up checked", style="Main.TButton", command=self._run_cleanup).pack(side="left")
+        self.ttk.Button(row, text="Choose…", command=self._show_cleanup_choice).pack(side="left", padx=6)
+        self.ttk.Button(row, text="Find leftover art and videos…", command=self._show_leftovers).pack(side="left")
+
+    def _show_cleanup_rows(self, checked: Optional[Iterable[str]] = None) -> None:
+        rows = []
+        for group, kinds in _CLEANUP_GROUPS.items():
+            picked = self._cleanup_picked[group]
+            part = f" ({len(picked)} of {len(kinds)} kinds)" if len(picked) < len(kinds) else ""
+            sizes = [self._cleanup_sizes[kind] for kind in picked if kind in self._cleanup_sizes]
+            rows.append((group, (group + part, self._format_bytes(sum(size for _files, size in sizes)) if sizes else "",
+                                 _CLEANUP_NOTES[group])))
+        self._cleanup_table.fill(rows, checked=self._cleanup_table.checked() if checked is None else checked)
+
+    def _forget_cleanup_sizes(self) -> None:
+        """The sizes were for another age."""
+        self._cleanup_sizes = {}
+        self._show_cleanup_rows()
+        keep = self._cleanup_keep_var.get().strip()
+        if keep:
+            self._cleanup_keep_line.configure(text=f"The newest {keep} of each stay, whatever their age.")
+            self._cleanup_keep_line.pack(fill="x", before=self._cleanup_go_row)
+        else:
+            self._cleanup_keep_line.pack_forget()
+
+    def _cleanup_filters(self) -> Optional[list[str]]:
+        """The age and number to keep as options, or None and a message."""
+        older = _whole_number(self._cleanup_older_var.get(), 0)
+        if older is None:
+            self._flash_validation("Older than must be a number of days. 0 means any age.")
+            return None
+        keep = self._cleanup_keep_var.get().strip()
+        return (["--older-than", str(older)] if older else []) + (["--keep-recent", keep] if keep else [])
+
+    def _count_cleanup(self, filters: list[str], done: Callable[[Optional[dict]], None]) -> None:
+        """Hand ``{kind: (files, bytes)}`` to *done*, or None when they can't be counted."""
+        def show(found: list) -> None:
+            self._cleanup_sizes = {kind["key"]: (kind["files"], kind["bytes"]) for kind in found}
+            self._show_cleanup_rows()
+            done(self._cleanup_sizes)
+
+        def failed(exc) -> None:
+            self._flash_status(f"Could not check the sizes: {_cli_failure(exc)}")
+            done(None)
+
+        self._run_background(
+            lambda: self._cli_json(["cleanup", "audit", *filters, "--json"], timeout=None), show, failed)
+
+    def _check_cleanup_sizes(self) -> None:
+        filters = self._cleanup_filters()
+        if filters is None:
+            return
+        self._cleanup_check_btn.configure(state="disabled", text="Checking…")
+        self._count_cleanup(
+            filters, lambda _sizes: self._cleanup_check_btn.configure(state="normal", text="Check sizes"))
+
+    def _run_cleanup(self) -> None:
+        kinds = [kind for group in self._cleanup_table.checked() for kind in _CLEANUP_GROUPS[group]
+                 if kind in self._cleanup_picked[group]]
+        filters = self._cleanup_filters()
+        if filters is None:
+            return
+        if not kinds:
+            self._flash_validation("Check at least one line first.")
+            return
+        args = ["cleanup", "run", "--include", ",".join(kinds), *filters]
+        if any(kind in _HAND_MADE_CATEGORIES or not safe for kind, _label, safe in _CLEANUP_CATEGORIES if kind in kinds):
+            args.append("--include-unsafe")
+        if not self._global_apply_var.get():
+            self._run_cli("spindoctor", args)
+            return
+        if self._refused_as_busy():
+            return
+        self._set_status("Counting what this would delete")
+
+        def ask(sizes: Optional[dict]) -> None:
+            self._set_status("Ready.")
+            says = _cleanup_question(kinds, sizes, filters)
+            if not says:
+                self._flash_status("Nothing to clean up: no file is old enough.")
+            elif self.messagebox.askyesno("Delete these files?", says):
+                self._run_cli("spindoctor", [*args, "--apply", "--yes"],
+                              on_complete=lambda _rc: self._count_cleanup(filters, lambda _sizes: None))
+
+        self._count_cleanup(filters, ask)
+
+    def _show_cleanup_choice(self) -> None:
+        """Pick single kinds of files, and how many of each to keep."""
+        win = self.tk.Toplevel(self.root)
+        win.title("What to clean up")
+        win.transient(self.root)
+        self._fit_geometry(win, 560, 560)
+        btns = self.ttk.Frame(win, padding=(12, 4, 12, 12))
+        btns.pack(side="bottom", fill="x")
+        row = self.ttk.Frame(win)
+        row.pack(side="bottom", fill="x", padx=12, pady=4)
+        keep = self.tk.StringVar(master=win, value=self._cleanup_keep_var.get())
+        self.ttk.Label(row, text="Always keep the newest").pack(side="left")
+        self.ttk.Spinbox(row, from_=1, to=99, textvariable=keep, width=5).pack(side="left", padx=6)
+        self.ttk.Label(row, text="of each, whatever their age (empty: off)").pack(side="left")
+        table = Table(self, win, [("what", "What", 320, True), ("size", "Size", 90)], height=20, checks=True,
+                      selectmode="extended")
+        table.frame.pack(fill="both", expand=True, padx=12, pady=(12, 4))
+        labels = {kind: label for kind, label, _safe in _CLEANUP_CATEGORIES}
+        rows, on = [], self._cleanup_table.checked()
+        for group, kinds in _CLEANUP_GROUPS.items():
+            rows.append((group, (group, "")))
+            for kind in kinds:
+                size = self._cleanup_sizes.get(kind)
+                rows.append((kind, (f"      {labels[kind]}", self._format_bytes(size[1]) if size else "")))
+        table.fill(rows, plain=_CLEANUP_GROUPS, tags=dict.fromkeys(_CLEANUP_GROUPS, "dim"),
+                   checked=[kind for group in on for kind in self._cleanup_picked[group]])
+
+        def done() -> None:
+            if keep.get().strip() and _whole_number(keep.get(), 1) is None:
+                self._flash_validation("How many to keep must be a whole number from 1.")
+                return
+            picked, checked = set(table.checked()), []
+            for group, kinds in _CLEANUP_GROUPS.items():
+                some = picked.intersection(kinds)
+                self._cleanup_picked[group] = some or set(kinds)
+                checked += [group] if some else []
+            self._show_cleanup_rows(checked)
+            if keep.get().strip() != self._cleanup_keep_var.get():
+                self._cleanup_keep_var.set(keep.get().strip())
+            win.destroy()
+
+        self.ttk.Button(btns, text="Cancel", command=win.destroy).pack(side="right")
+        self.ttk.Button(btns, text="Use these", style="Main.TButton", command=done).pack(side="right", padx=6)
+        table.tree.focus_set()
+
+    # leftover art and videos
+
+    def _show_leftovers(self) -> None:
+        """List the media of games that are gone (`find-orphan-media`), and delete the checked files."""
+        system = self._curate_system_var.get().strip()
+        win = self.tk.Toplevel(self.root)
+        win.title("Leftover art and videos")
+        win.transient(self.root)
+        self._fit_geometry(win, 820, 560)
+        scope = self.tk.StringVar(master=win, value=system or "--all")
+        row = self.ttk.Frame(win)
+        row.pack(fill="x", padx=12, pady=(10, 2))
+        line = self._responsive_label(win, text="")
+        line.pack(fill="x", padx=12, pady=(2, 4))
+        btns = self.ttk.Frame(win, padding=(12, 4, 12, 12))
+        btns.pack(side="bottom", fill="x")
+
+        def count() -> None:
+            go.configure(text=f"Delete {_number_of(len(table.checked()), 'checked file')}")
+
+        table = Table(self, win, [("file", "File", 380, True), ("kind", "Kind", 100), ("system", "System", 200)],
+                      height=16, selectmode="extended", checks=True, on_check=count)
+        table.frame.pack(fill="both", expand=True, padx=12, pady=4)
+        reading: dict = {}
+
+        def where() -> list[str]:
+            return ["--all"] if scope.get() == "--all" else ["--system", scope.get()]
+
+        def read() -> None:
+            asked = reading["now"] = object()
+            table.fill([])
+            table.set_empty("Looking through the media folders…")
+            line.configure(text="")
+            go.configure(state="disabled", text="Delete checked files")
+
+            def show(found: list) -> None:
+                if not win.winfo_exists() or reading["now"] is not asked:
+                    return
+                rows = [(entry["path"], (Path(entry["path"]).name, entry["type"], wheel["system"]))
+                        for wheel in found for entry in wheel["files"]]
+                table.set_empty("No leftover art or videos.")
+                table.fill(rows, checked=[path for path, _values in rows])
+                skipped = [f"{wheel['system']} ({wheel['skipped'] or 'videos: ' + wheel['videos_skipped']})"
+                           for wheel in found if wheel["skipped"] or wheel["videos_skipped"]]
+                line.configure(text=" ".join(filter(None, (
+                    "These belong to no game in the database or the ROM folders. Uncheck what you want to keep."
+                    if rows else "",
+                    f"Not checked: {'; '.join(skipped)}." if skipped else ""))))
+                count()
+                go.configure(state="normal" if rows else "disabled")
+
+            def failed(exc) -> None:
+                if win.winfo_exists() and reading["now"] is asked:
+                    table.set_empty(f"Could not look: {_cli_failure(exc)}")
+
+            args = ["find-orphan-media", *where(), "--json"]
+            self._run_background(lambda: self._cli_json(args, timeout=None), show, failed)
+
+        for text, value in ((system, system), ("All systems", "--all")):
+            if value:
+                self.ttk.Radiobutton(row, text=text, value=value, variable=scope, command=read).pack(
+                    side="left", padx=(0, 12))
+        go = self.ttk.Button(btns, style="Main.TButton", command=lambda: self._delete_leftovers(
+            win, where(), {path: table.tree.set(path, "system") for path in table.checked()}, read))
+        go.pack(side="left")
+        self.ttk.Button(btns, text="Close", command=win.destroy).pack(side="right")
+        read()
+
+    def _delete_leftovers(self, win, where: list[str], files: dict[str, str], read: Callable[[], None]) -> None:
+        """Delete *files* (path: system), or preview it."""
+        if not files:
+            self._flash_validation("Nothing is checked. Check the files that may go.")
+            return
+        if self._refused_as_busy():
+            return
+        args, applying = ["find-orphan-media", *where], self._global_apply_var.get()
+        if applying:
+            count = {system: list(files.values()).count(system) for system in files.values()}
+            if not self.messagebox.askyesno(
+                f"Delete {_number_of(len(files), 'file')}?",
+                f"This deletes {_number_of(len(files), 'file')} for good, and nothing brings them back:\n\n" + "\n".join(f"• {system}: {number}" for system, number in list(count.items())[:15])
+                + (f"\n(+{len(count) - 15} more systems)" if len(count) > 15 else "") + "\n\nDelete them?",
+                parent=win,
+            ):
+                return
+            args += ["--yes", "--apply"]
+
+        def done(_rc: int) -> None:
+            if applying and win.winfo_exists():
+                read()
+
+        self._run_with_file_list(args, files, done)
 
     def _refresh_fixexe_games(self) -> None:
         """List the selected system's game folders, read off the Tk thread."""
@@ -11246,608 +11913,6 @@ class _SpinDoctorGUI:
         if path:
             # Normalize to native path separators (Tk returns POSIX-style on Windows).
             self._fixexe_path_var.set(str(Path(path)))
-
-    def _match_list(self) -> None:
-        args = ["match", "list"]
-        system = self._match_system_var.get().strip()
-        if system:
-            args.extend(["--system", system])
-        self._run_cli("spindoctor", args)
-
-    def _match_clear(self) -> None:
-        system = self._match_system_var.get().strip()
-        only = ["--system", system] if system else []
-        if not self._global_apply_var.get():
-            self._run_cli("spindoctor", ["match", "list", *only])
-            self._flash_status("Apply changes is off, so this only lists what would be cleared. "
-                               "Turn on Apply changes and click Clear cache again to clear it.")
-            return
-        scope = f"the '{system}' system" if system else "ALL systems"
-        if not self.messagebox.askyesno(
-            "Clear match cache?",
-            f"This will delete cached scraper-match selections for "
-            f"{scope}. The next 'fetch-meta' run will re-evaluate "
-            "every game (and may re-prompt on ambiguous matches).\n\n"
-            "Continue?",
-        ):
-            return
-        self._run_cli("spindoctor", ["match", "clear", "--yes", *only])
-
-    def _curate_system_args(self) -> Optional[list[str]]:
-        if self._curate_all_var.get():
-            return ["--all"]
-        system = self._curate_system_var.get().strip()
-        if not system:
-            self._flash_validation("Pick a system in the sidebar or check All systems first.")
-            return None
-        return ["--system", system]
-
-    def _curate_options(self) -> list[str]:
-        args = ["--prefer-revision", self._curate_revision_var.get()]
-        regions = ",".join(r for r, v in self._curate_region_vars.items() if v.get())
-        if regions:
-            args += ["--regions", regions]
-        if self._curate_proto_var.get():
-            args.append("--include-proto")
-        return args
-
-    def _run_curate(self) -> None:
-        sys_args = self._curate_system_args()
-        if sys_args is None:
-            return
-        args = ["curate", *sys_args, *self._curate_options()]
-        regions = ",".join(
-            r for r, v in self._curate_region_vars.items() if v.get()
-        )
-        action = self._curate_action_var.get()
-        if action != "archive":
-            args += ["--action", action]
-        if self._global_apply_var.get():
-            if action == "delete":
-                system_label = (
-                    "ALL systems" if self._curate_all_var.get()
-                    else self._curate_system_var.get()
-                )
-                # Final-confirmation dialog. This is the ONLY destructive
-                # confirm — the Apply checkbox is "I want to do this for
-                # real" and Run is "execute"; this dialog is the last
-                # gate before files are permanently removed (no undo for
-                # delete-mode curate). Kept blunt and short so users who
-                # already meant it can confirm fast.
-                if not self.messagebox.askyesno(
-                    "Permanently delete duplicate ROMs?",
-                    f"Targeting: {system_label}\n"
-                    f"Regions first: {regions or 'config default'}\n"
-                    f"Revision preference: {self._curate_revision_var.get()}\n\n"
-                    "All ROMs flagged for retirement will be permanently "
-                    "DELETED from disk — there is no undo for delete "
-                    "mode. (Use action=archive instead if you want a "
-                    "reversible operation.)\n\n"
-                    "Proceed?",
-                ):
-                    return
-                args.append("--yes")
-            args.append("--apply")
-        self._run_cli("spindoctor", args)
-
-    def _run_curate_undo(self) -> None:
-        from . import curate as curate_mod
-
-        manifests = curate_mod.latest_run_manifests()
-        if not manifests:
-            self._flash_validation(
-                "Nothing to undo: no archived ROMs are on record. A delete can't be undone.")
-            return
-        if not self.messagebox.askyesno(
-            "Undo most recent curate?",
-            "Move the ROMs of the most recent archive run back to their system folders?\n\n"
-            + "\n".join(f"• {curate_mod.describe_manifest(m)}" for m in manifests)
-            + "\n\nA later run that deleted ROMs can't be undone.\n\n"
-            "This happens right away, even with Apply changes off: undo has "
-            "no preview.",
-        ):
-            return
-        self._run_cli("spindoctor", ["curate", "--undo"])
-
-    # ── Curate preview (interactive diff) ─────────────────────────────────────
-
-    # Glyphs used in the per-row checkboxes. ☑ = retire, ☐ = keep
-    # (i.e. user vetoed the retirement). Picked over Tk's `tristatevalue`
-    # because it doesn't require a custom style and renders identically
-    # across platforms.
-    _CURATE_RETIRE_GLYPH = "☑"
-    _CURATE_SKIP_GLYPH = "☐"
-
-    def _show_curate_preview(self) -> None:
-        """Open a Toplevel with the curate plan rendered as a tree.
-
-        Each title is a parent row; under it the kept ROM appears with
-        an unchecked status, and each retire candidate appears with a
-        checkbox. Unticking one is remembered (``curate_keep_files``), so the
-        page's own button and the CLI leave the file alone too. Apply hands
-        the ticked files to ``curate --files-from``.
-        """
-        # Multi-system preview is unwieldy in a single tree and the
-        # scan can take minutes. Force one-system-at-a-time here.
-        if self._curate_all_var.get():
-            self._flash_validation(
-                "Preview handles one system at a time. Uncheck "
-                "'All systems' and pick one in the sidebar."
-            )
-            return
-        system = self._curate_system_var.get().strip()
-        if not system:
-            self._flash_validation("Pick a system in the sidebar first.")
-            return
-
-        regions = ",".join(
-            r for r, v in self._curate_region_vars.items() if v.get()
-        )
-        options = self._curate_options()
-        prefer_latest = self._curate_revision_var.get() == "latest"
-        prefer_no_proto = not self._curate_proto_var.get()
-
-        # ── Build the window shell synchronously, fill the tree async ───────
-        win = self.tk.Toplevel(self.root)
-        win.title(f"Curate preview — {system}")
-        self._fit_geometry(win, 1100, 650)
-        win.transient(self.root)
-
-        status_var = self.tk.StringVar(
-            value=f"Scanning {system} — this can take a while on large libraries",
-        )
-        # The label only names the Tcl variable; without a Python reference
-        # the StringVar is collected (and its text cleared) once the scan ends.
-        win._status_var = status_var
-        self.ttk.Label(
-            win, textvariable=status_var, padding=(10, 6),
-            wraplength=self._px(1080), justify="left",
-        ).pack(fill="x")
-
-        tree_frame = self.ttk.Frame(win)
-        tree_frame.pack(fill="both", expand=True, padx=8, pady=4)
-        tree = self.ttk.Treeview(
-            tree_frame, columns=("status", "reason"),
-            show="tree headings", selectmode="extended",
-        )
-        tree.heading("#0", text="Title / file")
-        tree.heading("status", text="Action")
-        tree.heading("reason", text="Reason")
-        tree.column("#0", width=self._px(440), stretch=True)
-        tree.column("status", width=self._px(110), stretch=False, anchor="w")
-        tree.column("reason", width=self._px(420), stretch=True)
-        scrollbar = self._vertical_scrollbar(tree_frame, tree)
-        tree.pack(side="left", fill="both", expand=True)
-        scrollbar.pack(side="right", fill="y")
-
-        self.ttk.Label(
-            win,
-            text=(f"  {self._CURATE_RETIRE_GLYPH} = will be retired  "
-                  f"  {self._CURATE_SKIP_GLYPH} = kept (vetoed)  "
-                  "  — Click a retire row and press Space or double-click to toggle."),
-            foreground=_FG_DIM,
-        ).pack(anchor="w", padx=8, pady=(0, 2))
-
-        # iid → (group_index, retire_path). Only retire rows are in here;
-        # keep rows aren't toggleable so don't need an entry.
-        retire_iids: dict[str, tuple] = {}
-        # group_index → CurationGroup
-        groups_by_idx: dict[int, object] = {}
-
-        # Only the queue-based completion callbacks below may touch Tk.
-        def worker():
-            from . import curate as curate_mod
-            cfg = load_config()
-            return curate_mod.curate_system(
-                system, cfg,
-                preferences=curate_mod.parse_regions(regions),
-                prefer_revision_latest=prefer_latest,
-                prefer_no_proto=prefer_no_proto,
-            )
-
-        def failed(exc):
-            if win.winfo_exists():
-                status_var.set(f"Error scanning {system}: {exc}")
-
-        def populate(groups) -> None:
-            if not win.winfo_exists():
-                return
-            if not groups:
-                status_var.set(
-                    f"No multi-variant titles found for {system}. "
-                    "Either every title has only one variant, or your "
-                    "filters retired everything (try toggling "
-                    "Treat prototypes as candidates).",
-                )
-                return
-            total_retire = sum(len(g.retire) for g in groups)
-            status_var.set(
-                f"{len(groups)} title(s) with {total_retire} retire "
-                "candidate(s). Click a row and press Space (or "
-                "double-click) to toggle a retirement on/off. Then "
-                "click Apply to commit only the rows still marked "
-                f"{self._CURATE_RETIRE_GLYPH}."
-            )
-            for g_idx, g in enumerate(groups):
-                groups_by_idx[g_idx] = g
-                parent = tree.insert(
-                    "", "end",
-                    text=f"{g.title}  ({1 + len(g.retire) + len(g.spared)} variants)",
-                    values=("", ""), open=False,
-                )
-                # Keep row first (no checkbox; can't be vetoed).
-                tree.insert(
-                    parent, "end",
-                    text=f"      {g.keep.name}",
-                    values=("KEEP", g.reasons.get(g.keep.name, "")),
-                )
-                for r in sorted([*g.retire, *g.spared], key=lambda p: p.name.lower()):
-                    glyph, action = ((self._CURATE_SKIP_GLYPH, "SKIP") if r in g.spared
-                                     else (self._CURATE_RETIRE_GLYPH, "RETIRE"))
-                    iid = tree.insert(
-                        parent, "end",
-                        text=f"  {glyph}  {r.name}",
-                        values=(action, g.reasons.get(r.name, "")),
-                    )
-                    retire_iids[iid] = (g_idx, r)
-
-        def game_of(iid: str) -> tuple:
-            g_idx, path = retire_iids[iid]
-            return g_idx, groups_by_idx[g_idx].part_of.get(path, path)
-
-        def toggle_selected(_evt=None) -> None:
-            # A disc game goes or stays as a whole, tracks included.
-            games = {game_of(iid) for iid in tree.selection() if iid in retire_iids}
-            for iid in retire_iids:
-                if game_of(iid) not in games:
-                    continue
-                text = tree.item(iid, "text")
-                if self._CURATE_RETIRE_GLYPH in text:
-                    new = text.replace(
-                        self._CURATE_RETIRE_GLYPH,
-                        self._CURATE_SKIP_GLYPH, 1,
-                    )
-                    tree.item(iid, text=new, values=("SKIP",
-                              tree.item(iid, "values")[1]))
-                elif self._CURATE_SKIP_GLYPH in text:
-                    new = text.replace(
-                        self._CURATE_SKIP_GLYPH,
-                        self._CURATE_RETIRE_GLYPH, 1,
-                    )
-                    tree.item(iid, text=new, values=("RETIRE",
-                              tree.item(iid, "values")[1]))
-            if games:
-                toggled = {path: self._CURATE_RETIRE_GLYPH in tree.item(iid, "text")
-                           for iid, (_g_idx, path) in retire_iids.items() if game_of(iid) in games}
-                self._remember_curate_choices(system, toggled)
-
-        tree.bind("<space>", toggle_selected)
-        tree.bind("<Double-Button-1>", toggle_selected)
-
-        # ── Bottom bar ──────────────────────────────────────────────────────
-        btn_row = self.ttk.Frame(win)
-        btn_row.pack(fill="x", padx=8, pady=(0, 8))
-        self.ttk.Label(
-            btn_row,
-            text=("Action:"),
-        ).pack(side="left")
-        action_var = self.tk.StringVar(value=self._curate_action_var.get())
-        self.ttk.Combobox(
-            btn_row, textvariable=action_var,
-            values=["archive", "delete"], state="readonly", width=10,
-        ).pack(side="left", padx=4)
-
-        def apply() -> None:
-            self._apply_curate_preview(
-                win, ["--system", system, *options], retire_iids, tree, action_var.get(),
-            )
-
-        self.ttk.Button(
-            btn_row, text="Apply selected retirements",
-            command=apply,
-        ).pack(side="left", padx=6)
-        self.ttk.Button(
-            btn_row, text="Toggle selected", command=toggle_selected,
-        ).pack(side="left", padx=6)
-        self.ttk.Button(
-            btn_row, text="Close", command=win.destroy,
-        ).pack(side="right")
-
-        self._run_background(worker, populate, failed)
-
-    def _ticked_curate_files(self, retire_iids: dict, tree) -> list:
-        return [path for iid, (_g_idx, path) in retire_iids.items()
-                if self._CURATE_RETIRE_GLYPH in tree.item(iid, "text")]
-
-    def _remember_curate_choices(self, system: str, toggled: dict) -> None:
-        """Save for the next run which files were just ticked or unticked:
-        ``{path: ticked}``. Only those: another open preview has its own."""
-        names = {path.name.casefold() for path in toggled}
-        try:
-            cfg = load_config()
-            keep = [name for name in cfg.curate_keep_files.pop(system, []) if name.casefold() not in names]
-            keep += [path.name for path, ticked in toggled.items() if not ticked]
-            if keep:
-                cfg.curate_keep_files[system] = keep
-            save_config(cfg)
-        except Exception as exc:  # noqa: BLE001 — the window's own Apply still follows the ticks
-            self._report_action_error(
-                "curate preview", "Your choice couldn't be saved",
-                f"Archive or delete duplicates won't know about it. {type(exc).__name__}: {exc}",
-            )
-
-    def _apply_curate_preview(self, win, options: list[str], retire_iids: dict, tree, action: str) -> None:
-        """Run ``curate`` for the files still ticked, as a preview or for real."""
-        files = self._ticked_curate_files(retire_iids, tree)
-        if not files:
-            self._flash_validation(
-                "Nothing to apply — every retirement is unchecked. "
-                f"Toggle some rows back to {self._CURATE_RETIRE_GLYPH} "
-                "and try again."
-            )
-            return
-        if self._refused_as_busy():
-            return
-
-        args = ["curate", *options, "--action", action]
-        applying = self._global_apply_var.get()
-        if applying:
-            # Confirm before destructive action — `delete` has no undo.
-            if action == "delete":
-                title, question = "Confirm DELETE", (
-                    f"Delete {len(files)} ROM file(s)?\n\n"
-                    "There is NO undo for delete. Use 'archive' if you "
-                    "might want to recover them later.")
-            else:
-                title, question = "Confirm archive", (
-                    f"Move {len(files)} ROM file(s) into a _retired folder beside each file?\n\n"
-                    "'Undo most recent curate' on the Maintenance page brings them back.")
-            if not self.messagebox.askyesno(title, question, parent=win):
-                return
-            args += ["--yes", "--apply"]
-
-        handle, list_file = tempfile.mkstemp(prefix="spindoctor-curate-", suffix=".txt")
-        with os.fdopen(handle, "w", encoding="utf-8-sig") as out:
-            out.write("\n".join(str(path) for path in files))
-
-        # The window can close before the run ends.
-        atexit.register(Path(list_file).unlink, missing_ok=True)
-
-        def done(_rc: int) -> None:
-            Path(list_file).unlink()
-            # What the window shows is no longer on disk.
-            if applying and win.winfo_exists():
-                win.destroy()
-
-        if not self._run_cli("spindoctor", [*args, "--files-from", list_file], on_complete=done):
-            Path(list_file).unlink()
-
-    def _cleanup_reset_cats(self) -> None:
-        for key, _lbl, safe in _CLEANUP_CATEGORIES:
-            var = self._cleanup_cat_vars.get(key)
-            if var is not None:
-                var.set(safe and key not in _HAND_MADE_CATEGORIES)
-        self._cleanup_older_var.set("30")
-
-    def _run_cleanup(self) -> None:
-        selected = [(key, label, safe and key not in _HAND_MADE_CATEGORIES)
-                    for key, label, safe in _CLEANUP_CATEGORIES
-                    if key in self._cleanup_cat_vars and self._cleanup_cat_vars[key].get()]
-        if not selected:
-            self._flash_validation(
-                "Check at least one category before running cleanup."
-            )
-            return
-        lasting = [label for _key, label, safe in selected if not safe]
-        args = ["cleanup", "run", "--include", ",".join(key for key, _label, _safe in selected)]
-        if lasting:
-            args.append("--include-unsafe")
-        older = self._cleanup_older_var.get().strip()
-        if not (older.isascii() and older.isdigit()):
-            self._flash_validation("Older than must be a number of days. 0 means any age.")
-            return
-        if int(older):
-            args += ["--older-than", older]
-        if self._global_apply_var.get():
-            if lasting and not self.messagebox.askyesno(
-                "Delete what can't be rebuilt?",
-                "These are deleted for good, and nothing brings them back:\n\n"
-                + "\n".join(f"• {label}" for label in lasting)
-                + "\n\n" + (f"Only files older than {int(older)} days go." if int(older)
-                             else "Files of any age go.")
-                + " To see how many, turn off Apply changes and run this once.\n\nDelete them?",
-            ):
-                return
-            args += ["--apply", "--yes"]
-        self._run_cli("spindoctor", args)
-
-    def _run_ignore(self, sub: str) -> None:
-        game = self._ignore_game_var.get().strip()
-        if not game:
-            self._flash_validation(
-                "Select a system first to load the game list, then pick a game."
-            )
-            return
-        args = ["ignore", sub, game]
-        system = self._ignore_system_var.get().strip()
-        if system:
-            args += ["--system", system]
-        self._run_cli("spindoctor", args)
-
-    def _run_ignore_list(self) -> None:
-        args = ["ignore", "list"]
-        system = self._ignore_system_var.get().strip()
-        if system:
-            args += ["--system", system]
-        self._run_cli("spindoctor", args)
-
-    # Sentinel value used by the ignore viewer's system dropdown for the
-    # cross-system "_global" bucket. The CLI uses `_global` literally,
-    # but a label is friendlier to a UI user who's never read the
-    # config schema.
-    _IGNORE_GLOBAL_LABEL = "_global  (cross-system)"
-
-    def _show_ignore_viewer(self) -> None:
-        """Open a Toplevel listing every ignored entry for the picked
-        system, with a "Remove selected" button that updates config.
-
-        Closes the loop with `audit` / `fetch-meta` skipping logic:
-        you can finally see what's currently being skipped *and*
-        un-ignore something with a click, without grepping
-        ``~/.spindoctor/config.json``.
-        """
-        win = self.tk.Toplevel(self.root)
-        win.title(f"{__app_name__} — Ignore list viewer")
-        self._fit_geometry(win, 700, 520)
-        win.transient(self.root)
-
-        self.ttk.Label(
-            win,
-            text=("Every entry on the ignore list for the selected "
-                  "system. The `_global` bucket applies cross-system "
-                  "(matches `cfg.is_ignored(rom, system)` for every "
-                  "system). Pick rows and click Remove selected to "
-                  "un-ignore them — saves immediately to "
-                  "~/.spindoctor/config.json."),
-            wraplength=self._px(680), justify="left", padding=(10, 6),
-        ).pack(fill="x")
-
-        # ── System picker ──────────────────────────────────────────────
-        picker_row = self.ttk.Frame(win)
-        picker_row.pack(fill="x", padx=8, pady=2)
-        self.ttk.Label(picker_row, text="System").pack(side="left")
-        sys_var = self.tk.StringVar()
-        sys_combo = self.ttk.Combobox(
-            picker_row, textvariable=sys_var, state="readonly", width=40,
-        )
-        sys_combo.pack(side="left", padx=6, fill="x", expand=True)
-        count_var = self.tk.StringVar(value="")
-        self.ttk.Label(picker_row, textvariable=count_var, width=24).pack(
-            side="right", padx=6,
-        )
-
-        # ── Listbox ────────────────────────────────────────────────────
-        list_frame = self.ttk.Frame(win)
-        list_frame.pack(fill="both", expand=True, padx=8, pady=4)
-        listbox = self.tk.Listbox(list_frame, selectmode="extended")
-        scrollbar = self._vertical_scrollbar(list_frame, listbox)
-        listbox.pack(side="left", fill="both", expand=True)
-        scrollbar.pack(side="right", fill="y")
-
-        def picked_system() -> str:
-            """Map the dropdown's display label back to the storage key."""
-            label = sys_var.get()
-            if label == self._IGNORE_GLOBAL_LABEL:
-                return "_global"
-            return label
-
-        def refresh_systems() -> None:
-            cfg = load_config()
-            # Include every key with at least one entry, plus _global
-            # always so the user can pick it even when empty (so they
-            # can confirm "nothing's ignored cross-system").
-            keys = [k for k, v in (cfg.ignore_lists or {}).items() if v]
-            display = []
-            if "_global" in keys:
-                keys.remove("_global")
-            display.append(self._IGNORE_GLOBAL_LABEL)
-            display.extend(sorted(keys))
-            sys_combo["values"] = display
-            # Default selection: prefer the system field on the Curate
-            # tab if it's filled and present, else the first non-_global,
-            # else _global.
-            preferred = self._ignore_system_var.get().strip()
-            if preferred and preferred in keys:
-                sys_var.set(preferred)
-            elif keys:
-                sys_var.set(sorted(keys)[0])
-            else:
-                sys_var.set(self._IGNORE_GLOBAL_LABEL)
-
-        def refresh_list(_evt=None) -> None:
-            listbox.delete(0, "end")
-            cfg = load_config()
-            entries = sorted(
-                cfg.ignore_lists.get(picked_system(), []),
-                key=str.lower,
-            )
-            for name in entries:
-                listbox.insert("end", name)
-            count_var.set(f"{len(entries)} entr{'y' if len(entries) == 1 else 'ies'}")
-
-        sys_combo.bind("<<ComboboxSelected>>", refresh_list)
-
-        # ── Buttons ────────────────────────────────────────────────────
-        btn_row = self.ttk.Frame(win)
-        btn_row.pack(fill="x", padx=8, pady=(0, 8))
-
-        def remove_selected() -> None:
-            selection = listbox.curselection()
-            if not selection:
-                self._flash_validation(
-                    "Nothing selected — click one or more entries "
-                    "first (Ctrl/Shift-click for multi-select)."
-                )
-                return
-            target = picked_system()
-            names = [listbox.get(i) for i in selection]
-            if not self.messagebox.askyesno(
-                "Remove from ignore list?",
-                f"Remove {len(names)} entr{'y' if len(names) == 1 else 'ies'} "
-                f"from the '{target}' ignore list?\n\n"
-                + "\n".join(f"  · {n}" for n in names[:10])
-                + (f"\n  (+{len(names) - 10} more)" if len(names) > 10 else "")
-                + "\n\nAffects audit / fetch-meta skipping immediately.",
-            ):
-                return
-            cfg = load_config()
-            removed = 0
-            for name in names:
-                if cfg.remove_ignore(name, target):
-                    removed += 1
-            try:
-                save_config(cfg)
-            except OSError as exc:
-                self._report_action_error(f"ignore remove {target}", "Could not save config", str(exc))
-                return
-            output_text = (
-                f"\n[ignore viewer] removed {removed}/{len(names)} entr"
-                f"{'y' if len(names) == 1 else 'ies'} from '{target}'.\n"
-            )
-            self._append_output(output_text)
-            record = _RunRecord(
-                started_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                argv_str=f"ignore remove {target}",
-                dry_run=False,
-            )
-            record.append(output_text)
-            record.exit_code = 0
-            self._run_history.append(record)
-            self._refresh_logs_tab()
-            self._set_status(
-                f"Removed {removed} entr{'y' if removed == 1 else 'ies'} "
-                f"from '{target}'."
-            )
-            refresh_systems()
-            refresh_list()
-
-        self.ttk.Button(
-            btn_row, text="Remove selected", command=remove_selected,
-        ).pack(side="left")
-        self.ttk.Button(
-            btn_row, text="Refresh",
-            command=lambda: (refresh_systems(), refresh_list()),
-        ).pack(side="left", padx=6)
-        self.ttk.Button(
-            btn_row, text="Open config.json",
-            command=self._open_config_file,
-        ).pack(side="left", padx=6)
-        self.ttk.Button(
-            btn_row, text="Close", command=win.destroy,
-        ).pack(side="right")
-
-        refresh_systems()
-        refresh_list()
 
     # ── Systems tab (Main menu carousel + system management) ─────────────────
 
@@ -12731,9 +12796,9 @@ class _SpinDoctorGUI:
             "Remove game?",
             f"Remove '{game_name}' from the {system} wheel database?\n\n"
             + ("The matching PCLauncher INI will also be deleted, after a backup. " if rm_pc else "")
-            + "The game's files and media stay, so the next Sync DB to ROMs, or Scan and add new "
+            + "The game's files and media stay, so the next run with New ROMs, or Scan and add new "
             "games, puts it back on the wheel. To keep it off, also add it under "
-            "Maintenance > Ignore list.",
+            "Maintenance > Ignored games.",
         ):
             return
 
@@ -12917,16 +12982,10 @@ class _SpinDoctorGUI:
             getattr(self, "_inspect_rom_combo", None), self._inspect_rom_var, blank_entry=True, select_first=False,
         )
 
-    def _refresh_madd_games(self) -> None:
-        self._fill_game_combo(
-            self._madd_system_var.get().strip(),
-            getattr(self, "_madd_game_combo", None), self._madd_game_var,
-        )
-
     def _refresh_ignore_games(self) -> None:
         self._fill_game_combo(
             self._ignore_system_var.get().strip(),
-            getattr(self, "_ignore_game_combo", None), self._ignore_game_var,
+            getattr(self, "_ignore_game_combo", None), self._ignore_game_var, select_first=False,
         )
 
     def _run_rename_or_clone(self, verb: str) -> None:
@@ -13012,7 +13071,7 @@ class _SpinDoctorGUI:
                 self._flash_validation(
                     f"{system} is not configured to use PCLauncher. "
                     "Pick a PC system in the sidebar. For ROM-based systems, "
-                    "use Metadata & Media > Sync DB to ROMs."
+                    "use New ROMs on Metadata & Media."
                 )
                 return
             self._run_cli("spindoctor", _with_names(["add-pc-system"], [system], args))

@@ -394,6 +394,17 @@ def test_a_wheel_that_cannot_be_read_is_left_alone(wheel, tmp_path, monkeypatch,
     assert len(list((tmp_path / "roms" / "nes").glob("*.nes"))) == 2
 
 
+def test_extra_copies_of_every_system_come_with_the_ones_that_cannot_be_read(two_systems, monkeypatch):
+    found, unread = curate_mod.find_extra_copies(load_config(), ["nes", "snes"])
+    assert [(system, group.retire) for system, group in found] == [
+        ("nes", [two_systems[0]]), ("snes", [two_systems[1]])] and unread == {}
+    look = curate_mod.find_system_roms
+    monkeypatch.setattr(curate_mod, "find_system_roms", lambda system, *args, **options: (
+        Mock(side_effect=PermissionError("in use"))() if system == "nes" else look(system, *args, **options)))
+    found, unread = curate_mod.find_extra_copies(load_config(), ["nes", "snes"])
+    assert [system for system, _group in found] == ["snes"] and unread == {"nes": "in use"}
+
+
 @pytest.mark.parametrize("action", ["archive", "delete"])
 def test_two_old_plans_never_remove_the_last_copy(isolated_config, tmp_path, action):
     copies = _make(tmp_path / "roms", "nes", "Rally (USA).nes", "Rally (Europe).nes", "Rally (Japan).nes")

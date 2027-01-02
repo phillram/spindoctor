@@ -275,18 +275,18 @@ def _explain(info: dict, preferences: list[str]) -> str:
     rev = info.get("revision")
     parts: list[str] = []
     if regions:
-        parts.append(f"region={','.join(regions)}")
+        parts.append(", ".join(regions))
     else:
-        parts.append("region=untagged")
+        parts.append("no region in its name")
     if rev:
-        parts.append(f"rev={rev}")
+        parts.append(f"revision {rev}")
     if info.get("version"):
-        parts.append(f"v{info['version']}")
+        parts.append(f"version {info['version']}")
     rank = _region_rank(regions, preferences)
     if rank < len(preferences):
-        parts.append(f"matches '{preferences[rank]}'")
+        parts.append(f"number {rank + 1} in the order of regions")
     if _is_altered(info):
-        parts.append("hack, bad dump or other altered copy")
+        parts.append("hack, bad dump, or other altered copy")
     return "; ".join(parts)
 
 
@@ -481,6 +481,24 @@ def curate_system(
         group.spared.sort(key=lambda p: p.name.lower())
     out.sort(key=lambda g: g.title)
     return out
+
+
+def find_extra_copies(
+    config: Config, systems: Iterable[str], **options,
+) -> tuple[list[tuple[str, CurationGroup]], dict[str, str]]:
+    """What :func:`curate_system` finds in each of *systems*, with *options*.
+
+    Returns ``(system, group)`` pairs, and why for each system that can't be read.
+    """
+    rom_index = RomPathIndex(config)
+    found: list[tuple[str, CurationGroup]] = []
+    unread: dict[str, str] = {}
+    for system in systems:
+        try:
+            found += [(system, group) for group in curate_system(system, config, rom_index=rom_index, **options)]
+        except (OSError, ValueError) as exc:
+            unread[system] = str(exc)
+    return found, unread
 
 
 def _choose(sets: list[list[_Copy]]) -> tuple[dict[str, _Copy], list[list[_Copy]]]:

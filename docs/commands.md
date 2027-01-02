@@ -60,7 +60,7 @@ Options: `--no-menu`, `--no-system-media`, `--no-db`, `--no-game-media`, `--pick
 
 Audit ROM files against the Hyperspin database and media assets.
 
-Options: `--system/-s`, `--all`, `--no-media`, `--no-fuzzy`, `--detailed`, `--report/-r`, `--show-matched`, `--help`.
+Options: `--system/-s`, `--all`, `--no-media`, `--no-fuzzy`, `--detailed`, `--report/-r`, `--show-matched`, `--json`, `--help`.
 
 
 ## `autorefresh`
@@ -131,7 +131,7 @@ Audit and remove SpinDoctor caches, manifests, and temp files.
 
 Options: `--help`.
 
-- `cleanup audit`: Show disk usage for each SpinDoctor cache and manifest category. Options: `--detail`, `--category/-c`, `--report`, `--help`.
+- `cleanup audit`: Show disk usage for each SpinDoctor cache and manifest category. Options: `--detail`, `--category/-c`, `--report`, `--older-than`, `--keep-recent`, `--json`, `--help`.
 - `cleanup categories`: List every cleanup category and its purpose. Options: `--help`.
 - `cleanup run`: Remove cached files. Defaults to dry-run; pass --apply to actually delete. Options: `--include/-i`, `--exclude/-x`, `--include-unsafe`, `--older-than`, `--keep-recent`, `--apply`, `--prune-empty-dirs`, `--yes/-y`, `--verbose`, `--help`.
 
@@ -157,7 +157,7 @@ Options: `--help`.
 
 - `config game-override`: Per-(system, game) overrides forcing a specific scraper game ID. Options: `--help`.
   - `config game-override clear SYSTEM_NAME GAME_NAME`: Remove the override for SYSTEM_NAME / GAME_NAME (falls back to normal matching). Options: `--help`.
-  - `config game-override list`: Show all per-game scraper-ID overrides. Options: `--system`, `--help`.
+  - `config game-override list`: Show all per-game scraper-ID overrides. Options: `--system`, `--json`, `--help`.
   - `config game-override set SYSTEM_NAME GAME_NAME`: Force specific scraper IDs or a Steam App ID for SYSTEM_NAME / GAME_NAME. Options: `--screenscraper-id`, `--thegamesdb-id`, `--steam-app-id`, `--help`.
 - `config init`: First-run setup wizard — prompt for every path-based config key in order. Options: `--help`.
 - `config set KEY VALUE`: Set a configuration value. Options: `--help`.
@@ -218,7 +218,7 @@ Options: `--help`.
 
 Download media assets for games in the database.
 
-Options: `--system/-s`, `--all`, `--game/-g`, `--types`, `--source`, `--overwrite`, `--pick-media`, `--interactive/--auto-best`, `--skip-ambiguous`, `--threshold`, `--apply`, `--verbose/-v`, `--output-dir`, `--report`, `--no-fit`, `--help`.
+Options: `--system/-s`, `--all`, `--game/-g`, `--types`, `--source`, `--overwrite`, `--pick-media`, `--interactive/--auto-best`, `--skip-ambiguous`, `--threshold`, `--no-cache`, `--apply`, `--verbose/-v`, `--output-dir`, `--report`, `--no-fit`, `--help`.
 
 
 ## `fetch-meta`
@@ -262,7 +262,7 @@ Options: `--system/-s`, `--all`, `--apply`, `--undo`, `--manifest`, `--verbose`,
 
 Find media files whose game no longer exists in DB or ROMs.
 
-Options: `--system/-s`, `--all`, `--apply`, `--verbose`, `--help`.
+Options: `--system/-s`, `--all`, `--apply`, `--files-from`, `--yes`, `--json`, `--verbose`, `--help`.
 
 
 ## `fix-paths`
@@ -321,7 +321,7 @@ Options: `--help`.
 - `ignore add GAME_NAME`: Add a game to the ignore list. Options: `--system/-s`, `--help`.
 - `ignore clear`: Clear ignore list entries. Options: `--system/-s`, `--yes`, `--help`.
 - `ignore list`: List all ignored games. Options: `--system/-s`, `--help`.
-- `ignore remove GAME_NAME`: Remove a game from the ignore list. Options: `--system/-s`, `--help`.
+- `ignore remove GAME_NAME...`: Remove games from the ignore list. Options: `--system/-s`, `--help`.
 
 ## `inspect`
 
@@ -358,7 +358,7 @@ The local copy of the LaunchBox Games Database (--source launchbox).
 
 Options: `--help`.
 
-- `launchbox-db status`: Show the local copy, and LaunchBox's current one. Options: `--offline`, `--help`.
+- `launchbox-db status`: Show the local copy, and LaunchBox's current one. Options: `--offline`, `--json`, `--help`.
 - `launchbox-db update`: Download LaunchBox's Metadata.zip and index it for --source launchbox. Options: `--force`, `--apply`, `--help`.
 
 ## `ledblinky`
@@ -443,8 +443,10 @@ Manage cached metadata match decisions.
 
 Options: `--help`.
 
-- `match clear`: Delete cached match selections so games are re-evaluated. Options: `--system/-s`, `--yes`, `--help`.
-- `match list`: Show cached match selections. Options: `--system/-s`, `--help`.
+- `match candidates`: List the online games that one of yours could be, the most alike first. Options: `--system/-s`, `--game/-g`, `--source`, `--json`, `--help`.
+- `match clear`: Delete cached match selections so games are re-evaluated. Options: `--system/-s`, `--game/-g`, `--yes`, `--help`.
+- `match list`: Show cached match selections. Options: `--system/-s`, `--json`, `--help`.
+- `match set CHOICE`: Save which online game one of yours is, or that it has none. Options: `--system/-s`, `--game/-g`, `--help`.
 
 ## `media-add`
 
@@ -459,7 +461,7 @@ Audit a folder of local media files against HyperSpin databases.
 
 Arguments: `SOURCE_DIR`.
 
-Options: `--system/-s`, `--all`, `--detail`, `--types`, `--no-recursive`, `--report`, `--apply`, `--action`, `--overwrite`, `--output-dir`, `--undo`, `--manifest`, `--list-manifests`, `--verbose`, `--help`.
+Options: `--system/-s`, `--all`, `--detail`, `--types`, `--no-recursive`, `--report`, `--apply`, `--action`, `--overwrite`, `--output-dir`, `--json`, `--undo`, `--manifest`, `--list-manifests`, `--verbose`, `--help`.
 
 
 ## `migrate`

@@ -34,9 +34,6 @@ kept, at the end.
 Read warnings before scheduling or invoking live cabinet actions.
 See [command safety](commands.md#safety).
 
-On Maintenance, select the blank System option for global ignores or all-system
-match-cache operations. Game names in the ignore form can also be typed.
-
 **View** controls verbose output, saved logs, help text, dark mode, Output
 visibility and UI scale (0.6–2.0). Logs save to `output_dir` when enabled.
 Window size, scale and last page are remembered; a new installation opens Setup.
@@ -92,8 +89,8 @@ Reports and caches may be created. **Run health check** only checks, also with
 **Apply changes** on: to repair what it can, run `doctor --apply` in Console.
 **Restore RocketLauncher settings** and **Fix lost play times** do write with it on.
 The scans only report: move misplaced games with
-`find-misplaced --all --apply` in Console, and delete orphan media with
-`find-orphan-media --all --apply` in a terminal, which asks first. A scan that
+`find-misplaced --all --apply` in Console, and delete leftover art and videos with
+**Find leftover art and videos** on Maintenance. A scan that
 couldn't read a wheel's database, or a file, says how many it didn't check. A
 **Report CSV** name without a folder is saved in `output_dir`.
 
@@ -122,32 +119,55 @@ game: [Managing PC games](workflows.md#managing-pc-games) and
 
 ### Metadata & Media
 
-Refresh metadata/artwork for one system, all systems or a saved subset; import
-local media, sync databases, batch-edit metadata, fill theme zips and generate
-configs. **Run full metadata refresh** adds new ROMs to the database first, then downloads
-game info and media, so new games are looked up in the same run. Per-game overrides pin provider
-IDs or Steam App IDs: pick a game to see its saved ones, and empty a box and save to
-remove that ID. Ambiguous matches can be skipped rather than auto-picked, for
-metadata and media downloads alike; the output then lists each one's closest matches
-with their IDs. **Apply selected** downloads the picked Steam
-media for the game that was scanned, or previews it with **Apply changes** off.
-With a game picked, **Run bulk edit** changes only that game; with **All systems** on it
-edits every system, and asks first. With **Set** blank it only lists the games that match. Theme fill, the folder
-import, and **Update RocketLauncher INIs** always cover the whole system, so with a game
-picked they ask first when **Apply changes** is on. So do the downloads when **Re-scrape
-already-complete entries too** or **Overwrite existing files** is on. Replaced media is
-not kept; the database's `.bak` file has the values it had.
+**Get what's missing** adds new ROMs to the database, then downloads game info and
+media, for the system in the sidebar, the systems you choose, or all of them. To run
+one part, uncheck the others. The line beside the button says what the next run
+covers. Nothing you have is replaced. **Show what's missing** lists the games first.
+
+**More options** can replace info or media, ask the sources again, and remove games
+with no ROM from the database. Those count for one run with **Apply changes** on, which
+asks first and says how many games or files it affects, and then they are off again.
+Replaced media isn't kept; the database's `.bak` file has the values it had.
+
+The other parts of the page fold open:
+
+- **Fix one game**, for the game picked at the top: save its IDs, pick the right match
+  when a run was unsure, or download its Steam media. **Saved IDs and choices** lists
+  what is saved for the system. To look a game up again, remove its saved match.
+- **Add media from this PC** takes a folder or one file. A folder import covers the
+  whole system and can be limited to some kinds of media.
+- **Edit info for many games** changes the games that match your conditions. Set
+  nothing to only list them, save the list as CSV, or give each game its own values
+  with **Use a CSV file**.
+- **Themes** makes blank themes that play the video, for games without one. You can also
+  look through HyperSpin's own art, and use or make a theme pack. Making a pack copies
+  the art to a new folder, also with **Apply changes** off.
+- **Databases and backups** shows how old the LaunchBox database is and updates it, and
+  puts an earlier game list or RocketLauncher file back.
+
+To update the ROM folders in RocketLauncher's settings, use Migration.
 
 ![Metadata and Media](screenshots/05-metadata-media.png)
 
 ### Maintenance
 
-Preview region/revision curation and veto individual retirements before applying.
-A file you untick there is remembered, and **Archive or delete duplicates** and
-the CLI leave it alone too, until you tick it again. The preview window follows
-**Apply changes** like every other button. Archive supports undo; permanent
-deletion does not. Also manage ignores and preview cache/manifest cleanup.
-Cleanup asks before it deletes backups, undo records, or choices you made by hand.
+**Find extra copies** lists the games with several copies, such as one per region, and
+which copy of each stays. **Change** sets the order of the regions, and whether the
+newest or oldest version stays. With **Apply changes** on, **Archive checked files**
+moves the files still checked to a `_retired` folder beside them. A file you uncheck is
+remembered, and the CLI leaves it alone too, until you check it again. **Undo** names
+the run it takes back, and **Earlier runs** can take back another one, or one system of
+a run. To delete copies for good, use `curate --action delete` in Console.
+
+**Ignored games** lists the games that checks and downloads leave out. You can type
+the name of a game to add it.
+
+**Free up space** deletes old files. **Check sizes** shows how much each line frees,
+and **Choose** picks single kinds of files and how many of the newest to keep. **Backups
+and undo records** includes the dated `.bak` files in your backup folder, but not full
+backups. Without them, those earlier changes can't be undone. **Find leftover art and
+videos** lists the media of games you no longer have and deletes what you leave checked.
+Nothing brings that back. Both say how many files go, and ask first.
 
 ![Maintenance](screenshots/06-maintenance.png)
 
@@ -360,7 +380,7 @@ game is closed and its play statistics are put back.
 
 ## Menus, shortcuts and stopping
 
-**File** opens configuration/library folders, logs/manifests and theme tools.
+**File** opens configuration/library folders, and logs/manifests.
 **Help** offers setup, release checks and About. The GUI checks GitHub for new
 releases; disable with `SPINDOCTOR_NO_UPDATE_CHECK=1`.
 

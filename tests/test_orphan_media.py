@@ -2,6 +2,8 @@
 from __future__ import annotations
 from tests.helpers import write_bytes as _write_bytes
 
+import json
+
 import pytest
 from click.testing import CliRunner
 
@@ -159,3 +161,22 @@ def test_videos_stay_when_a_wheel_that_plays_them_has_no_database(isolated_confi
     report = find_orphan_media("nes", _cfg(roms_dir, hs))
     assert [o.path for o in report.orphans] == [stale] and borrowed.is_file()
     assert "Fighting" in report.videos_skipped
+
+
+def test_only_the_listed_orphans_are_deleted(isolated_config, tmp_path):
+    """The app's list: what was unticked stays, and so does a file whose game is back."""
+    db = '<menu><game name="Mario"><description>Mario</description></game></menu>'
+    roms_dir, hs = _layout(tmp_path, db_text=db, roms=["Mario.nes"])
+    wheels = hs / "Media" / "nes" / "Images" / "Wheel"
+    used, ticked, unticked = (_write_bytes(wheels / f"{name}.png") for name in ("Mario", "Orbit", "Rally"))
+    _cfg(roms_dir, hs)
+    listed, = json.loads(CliRunner().invoke(cli, ["find-orphan-media", "--all", "--json"]).stdout)
+    assert listed["system"] == "nes" and [f["path"] for f in listed["files"]] == [str(ticked), str(unticked)]
+
+    picked = tmp_path / "picked.txt"
+    picked.write_text(f"{ticked}\n{used}\n", encoding="utf-8")
+    _run("--system", "nes", "--files-from", str(picked), "--yes")
+    assert ticked.is_file()
+    out = _run("--system", "nes", "--files-from", str(picked), "--yes", "--apply", code=1)
+    assert not ticked.exists() and used.is_file() and unticked.is_file()
+    assert "1 file(s) on the list stay" in out and "Mario.png" in out

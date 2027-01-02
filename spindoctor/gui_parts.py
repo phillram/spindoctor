@@ -137,17 +137,18 @@ class Table:
 
     # -- rows --------------------------------------------------------------
     def fill(self, rows: Iterable[Tuple[str, Sequence]], *, tags: Optional[dict] = None,
-             checked: Iterable[str] = ()) -> None:
+             checked: Iterable[str] = (), plain: Iterable[str] = ()) -> None:
         """Show *rows* (``(id, values)``), keeping the selection and the view.
 
-        *tags* maps an id to a row state of :data:`ROW_COLORS`.
+        *tags* maps an id to a row state of :data:`ROW_COLORS`. The rows in *plain*,
+        such as headings, get no box.
         """
         rows = list(rows)
         picked, top = set(self.tree.selection()), self.tree.yview()[0]
-        checked, tags = set(checked), tags or {}
+        checked, plain, tags = set(checked), set(plain), tags or {}
         self.tree.delete(*self.tree.get_children())
         for iid, values in rows:
-            box = [CHECKED if iid in checked else UNCHECKED] if self.checks else []
+            box = ["" if iid in plain else CHECKED if iid in checked else UNCHECKED] if self.checks else []
             self.tree.insert("", "end", iid=iid, values=box + list(values),
                              tags=(tags[iid],) if tags.get(iid) else ())
         for place, (key, *_column) in enumerate(self._columns):
@@ -230,6 +231,9 @@ class Table:
 
     # -- check boxes -------------------------------------------------------
     def _toggle(self, iids: Sequence[str]) -> None:
+        iids = [iid for iid in iids if self.tree.set(iid, "_check")]
+        if not iids:
+            return
         on = not all(self.tree.set(iid, "_check") == CHECKED for iid in iids)
         for iid in iids:
             self.set_checked(iid, on)

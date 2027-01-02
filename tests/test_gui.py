@@ -831,151 +831,6 @@ def test_is_plausible_geometry(s, expected):
     assert gui._is_plausible_geometry(s) is expected
 
 
-def test_build_fetch_meta_args_round_trip():
-    """The fetch-meta arg builder is the single source of truth shared
-    by the single-system Run button and the multi-system chainer.
-    Smoke-check that it produces the canonical CLI shape for a typical
-    invocation."""
-    # Construct a minimal mock with just the vars the method reads.
-    class _FakeVar:
-        def __init__(self, v): self._v = v
-        def get(self): return self._v
-
-    class _FakeGUI:
-        _meta_auto_best_var = _FakeVar(True)
-        _meta_all_games_var = _FakeVar(False)
-        _meta_no_cache_var = _FakeVar(True)
-        _meta_source_var = _FakeVar("screenscraper")
-        _meta_threshold_var = _FakeVar("0.5")
-        _meta_game_var = _FakeVar("")
-        _global_apply_var = _FakeVar(True)   # global apply replaced per-tab _meta_apply_var
-        _meta_game_args = staticmethod(lambda: [])
-        _match_args = classmethod(gui._SpinDoctorGUI._match_args)
-        messagebox = type("M", (), {
-            "showerror": staticmethod(lambda *_a, **_k: None),
-        })
-
-    args = gui._SpinDoctorGUI._build_fetch_meta_args(
-        _FakeGUI, ["--system", "NES"],
-    )
-    assert args is not None
-    assert args[0] == "fetch-meta"
-    assert "--system" in args and "NES" in args
-    assert "--auto-best" in args
-    assert "--no-cache" in args
-    assert "--source" in args and "screenscraper" in args
-    assert "--threshold" in args and "0.5" in args
-    assert "--apply" in args
-
-
-def test_build_fetch_meta_args_rejects_out_of_range_threshold():
-    class _FakeVar:
-        def __init__(self, v): self._v = v
-        def get(self): return self._v
-
-    captured: dict = {}
-
-    class _FakeGUI:
-        _meta_auto_best_var = _FakeVar(False)
-        _meta_all_games_var = _FakeVar(False)
-        _meta_no_cache_var = _FakeVar(False)
-        _meta_source_var = _FakeVar("config default")
-        _meta_threshold_var = _FakeVar("1.5")  # out of range
-        _meta_game_var = _FakeVar("")
-        _global_apply_var = _FakeVar(False)   # global apply replaced per-tab _meta_apply_var
-        _meta_game_args = staticmethod(lambda: [])
-        _match_args = classmethod(gui._SpinDoctorGUI._match_args)
-        # Validation failures now flash the status bar (no modal popup).
-        _flash_validation = staticmethod(
-            lambda *a, **_k: captured.update({"err": a}),
-        )
-
-    args = gui._SpinDoctorGUI._build_fetch_meta_args(
-        _FakeGUI, ["--all"],
-    )
-    # Returns None on validation failure so the caller can abort.
-    assert args is None
-    assert "err" in captured
-
-
-def test_full_metadata_refresh_propagates_game_to_fetch_media():
-    """_run_full_metadata_refresh must pass --game to fetch-media as well as
-    fetch-meta. Before the fix, fetch_media_args was built from sys_args only,
-    so selecting a single game in the GUI and clicking Full refresh would scan
-    the entire system on the media step (100 games instead of 1).
-    """
-    class _FakeVar:
-        def __init__(self, v): self._v = v
-        def get(self): return self._v
-
-    launched: list[list[str]] = []
-
-    # All methods are staticmethods because _FakeGUI is passed as `self`
-    # (the class itself, not an instance) following the same pattern used
-    # in test_build_fetch_meta_args_round_trip above.
-    class _FakeGUI:
-        _meta_auto_best_var = _FakeVar(True)
-        _meta_all_games_var = _FakeVar(False)
-        _meta_no_cache_var = _FakeVar(False)
-        _meta_source_var = _FakeVar("screenscraper")
-        _meta_threshold_var = _FakeVar("0.8")
-        _meta_game_var = _FakeVar("Animal Crossing (USA)")
-        _media_source_var = _FakeVar("")
-        _meta_type_vars = {"wheel": _FakeVar(True), "background": _FakeVar(False)}
-        _meta_overwrite_var = _FakeVar(False)
-        _meta_remove_orphans_var = _FakeVar(False)
-        _meta_strip_variant_var = _FakeVar(False)
-        _global_apply_var = _FakeVar(True)
-        _global_verbose_var = _FakeVar(False)
-        messagebox = type("M", (), {
-            "showerror": staticmethod(lambda *_a, **_k: None),
-        })
-
-        _meta_system_args = staticmethod(lambda: ["--system", "Nintendo Gamecube"])
-        _meta_game_args   = staticmethod(lambda: ["--game", "Animal Crossing (USA)"])
-        _match_args       = classmethod(gui._SpinDoctorGUI._match_args)
-        _confirm_replacing = staticmethod(lambda *_a, **_k: True)
-        _chain_start      = staticmethod(lambda total: True)
-        _chain_end        = staticmethod(lambda: None)
-        _chain_advance    = staticmethod(lambda n: None)
-        _set_status       = staticmethod(lambda msg: None)
-        _append_output    = staticmethod(lambda msg: None)
-
-        @staticmethod
-        def _build_fetch_meta_args(sys_args):
-            # Delegate to the real implementation using _FakeGUI as self.
-            return gui._SpinDoctorGUI._build_fetch_meta_args(_FakeGUI, sys_args)
-
-        @staticmethod
-        def _build_fetch_media_args(sys_args):
-            return gui._SpinDoctorGUI._build_fetch_media_args(_FakeGUI, sys_args)
-
-        @staticmethod
-        def _build_update_db_args(sys_args):
-            return gui._SpinDoctorGUI._build_update_db_args(_FakeGUI, sys_args)
-
-        @staticmethod
-        def _run_cli(prog, args, on_complete=None):
-            launched.append(list(args))
-            if on_complete:
-                on_complete(0)
-
-    gui._SpinDoctorGUI._run_full_metadata_refresh(_FakeGUI)
-
-    # fetch-meta must have --game
-    meta_call = next(a for a in launched if a[0] == "fetch-meta")
-    assert "--game" in meta_call
-    assert "Animal Crossing (USA)" in meta_call
-
-    # fetch-media must also have --game
-    media_call = next(a for a in launched if a[0] == "fetch-media")
-    assert "--game" in media_call, (
-        "fetch-media is missing --game; it would scan the entire system "
-        "instead of the single selected game"
-    )
-    assert "Animal Crossing (USA)" in media_call
-
-
 def test_custom_command_presets_match_actual_cli_syntax():
     """Preset hints must use real flag names — `media-add` was shipped
     with `--source` in earlier presets even though the CLI flag is
@@ -1027,7 +882,6 @@ def test_presets_give_everything_their_command_needs():
         writes = "--apply" in tokens or "--apply" not in options
         asks = (
             name in ("config init", "mainmenu edit")
-            or (name == "find-orphan-media" and writes)
             or ("--no-interactive" in options and "--no-interactive" not in tokens)
             or ("--yes" in options and "--yes" not in tokens and writes
                 and (name != "curate" or given.get("action") == "delete"))
@@ -1321,6 +1175,7 @@ def test_console_refuses_every_preset_as_it_is(monkeypatch, command):
     ("scrub --apply", "the Favorites wheel, with everything in its media folder"),
     ("ignore clear --yes", "ignore list"),
     ("match clear --yes --system NES", "NES"),
+    ("find-orphan-media --system NES --apply --yes", "leftover art and videos of NES"),
 ])
 def test_console_asks_before_it_deletes_for_good(monkeypatch, command, says):
     """The pages ask; a preset in Console deleted ROMs at one click."""
@@ -1514,7 +1369,7 @@ def test_console_calls_nothing_harmless_that_may_change_files(commands):
     ("fetch-meta --all --clear-cache", "Warn.TLabel", "deletes saved downloads right away"),
     ("config init", "Warn.TLabel", "Setup page"),
     ("spindoctor find-orphan-media -s 'Sega CD' --apply", "Warn.TLabel",
-     'in a terminal instead: spindoctor find-orphan-media -s "Sega CD" --apply'),
+     "add --yes to the command and run it again"),
     ("curate --all --action delete --apply", "Warn.TLabel", "add --yes"),
     ("curate --all --action delete --apply --yes", "Bad.TLabel", "can't be undone. Run asks first."),
     ("curate --all --action delete", "Ok.TLabel", "Preview only"),
@@ -2028,14 +1883,6 @@ def test_undo_this_run_says_why_it_cant(records):
     app.messagebox.askyesno.assert_not_called()
 
 
-def test_curate_preview_glyphs_are_distinct():
-    """The retire and skip glyphs must be different — otherwise the
-    toggle handler can't tell which state a row is in. Easy to break
-    on a copy-paste; cheap to assert."""
-    assert (gui._SpinDoctorGUI._CURATE_RETIRE_GLYPH
-            != gui._SpinDoctorGUI._CURATE_SKIP_GLYPH)
-
-
 def test_undo_recipes_only_target_known_log_categories():
     """A recipe pointing at a category the viewer's tree never shows is
     a dead button — fail loud when that drifts."""
@@ -2451,8 +2298,6 @@ def test_gui_menu_commands_are_safe_to_invoke(monkeypatch):
     # the no-op, not the real method.
     monkeypatch.setattr(gui._SpinDoctorGUI,
                         "_show_log_viewer", lambda self: None)
-    monkeypatch.setattr(gui._SpinDoctorGUI,
-                        "_show_theme_browser", lambda self: None)
     # ``_manual_update_check`` spawns a worker thread that calls
     # ``root.after(...)`` to marshal its result back to the main loop;
     # if that thread fires after the test destroys ``root`` it leaks
@@ -2737,7 +2582,7 @@ class _Value:
 def _override_gui():
     """Shared header and ID form, without system/game-change Tk traces."""
     app = object.__new__(gui._SpinDoctorGUI)
-    app._meta_all_var = _Value(False)
+    app._meta_scope_var = _Value("this")
     app._meta_system_var = _Value()
     app._meta_game_var = _Value()
     app._gameovr_ss_id_var = _Value()
@@ -3314,34 +3159,6 @@ def test_register_path_drop_target_wires_callback_when_tkdnd_present(monkeypatch
 # ─── 2.0 follow-up fixes ──────────────────────────────────────────────────────
 
 
-def test_fetch_meta_args_always_avoid_interactive_prompt(monkeypatch):
-    """The GUI can't drive an interactive input() prompt. The argv MUST
-    contain either --auto-best (checkbox on) or --skip-ambiguous
-    (checkbox off) — never the bare default which would prompt.
-    """
-    app = object.__new__(gui._SpinDoctorGUI)
-    app._meta_game_var = _Value()
-    app._meta_auto_best_var = _Value(True)
-    app._meta_all_games_var = _Value(False)
-    app._meta_no_cache_var = _Value(False)
-    app._meta_source_var = _Value("screenscraper")
-    app._meta_threshold_var = _Value("0.8")
-    app._global_apply_var = _Value(False)
-    # Default (checkbox on) → --auto-best
-    app._meta_auto_best_var.set(True)
-    args = app._build_fetch_meta_args(["--system", "MAME"])
-    assert args is not None
-    assert "--auto-best" in args
-    assert "--skip-ambiguous" not in args
-
-    # Checkbox off → --skip-ambiguous (NOT bare default)
-    app._meta_auto_best_var.set(False)
-    args = app._build_fetch_meta_args(["--system", "MAME"])
-    assert args is not None
-    assert "--skip-ambiguous" in args
-    assert "--auto-best" not in args
-
-
 # ─── 2.0 loose-ends bundle ────────────────────────────────────────────────────
 
 
@@ -3878,7 +3695,7 @@ def test_pc_scan_rejects_non_pc_or_unreadable_systems(monkeypatch, apply, failur
     app._run_cli.assert_not_called()
     app._flash_validation.assert_called_once()
     message = app._flash_validation.call_args[0][0]
-    assert ("settings unavailable" if failure else "Sync DB to ROMs") in message
+    assert ("settings unavailable" if failure else "New ROMs") in message
 
 
 @pytest.mark.parametrize("apply", [False, True])
@@ -3962,9 +3779,8 @@ def test_save_game_override_builds_expected_argv(monkeypatch):
 
 
 def test_save_game_override_says_which_system_it_was_for(monkeypatch):
-    """With All systems on the page hides the sidebar's system, which is used."""
     app = _override_gui()
-    app._meta_all_var.set(True)
+    app._refresh_meta_saved = lambda: None
     app._meta_system_var.set("Nintendo DS")
     app._meta_game_var.set("Golden Sun")
     app._gameovr_ss_id_var.set("5775")
@@ -3972,7 +3788,7 @@ def test_save_game_override_says_which_system_it_was_for(monkeypatch):
     monkeypatch.setattr(app, "_run_cli", lambda binary, args, on_complete=None: on_complete(0))
     app._save_game_override()
     said = app._flash_status.call_args.args[0]
-    assert "Golden Sun on Nintendo DS" in said and "All systems is on" in said
+    assert "Golden Sun on Nintendo DS" in said
 
 
 def test_save_game_override_flashes_when_both_ids_blank(monkeypatch):
@@ -4064,8 +3880,9 @@ def test_clear_game_override_builds_expected_argv_and_resets_form(monkeypatch):
     assert app._gameovr_steam_id_var.get() == ""
 
 
-def test_load_game_override_populates_form_from_config(monkeypatch):
-    app = _override_gui()
+def test_picking_a_game_shows_its_saved_ids(monkeypatch):
+    app = _steam_gui()
+    app._meta_game_combo = {"values": ("Golden Sun - Dark Dawn (USA)", "Hades")}
     from spindoctor import config as cfg_mod
 
     cfg = cfg_mod.Config()
@@ -4084,14 +3901,14 @@ def test_load_game_override_populates_form_from_config(monkeypatch):
 
     app._meta_system_var.set("Nintendo DS")
     app._meta_game_var.set("Golden Sun - Dark Dawn (USA)")
-    app._load_game_override()
+    app._show_saved_ids()
     assert app._gameovr_ss_id_var.get() == "5775"
     assert app._gameovr_tgdb_id_var.get() == "11251"
     assert app._gameovr_steam_id_var.get() == ""
 
     app._meta_system_var.set("PC Games")
     app._meta_game_var.set("Hades")
-    app._load_game_override()
+    app._show_saved_ids()
     assert app._gameovr_steam_id_var.get() == "1145360"
     assert app._steam_url_var.get() == "1145360"
     assert app._gameovr_ss_id_var.get() == ""
@@ -4965,8 +4782,7 @@ def test_sidebar_following_pages_have_no_system_dropdown(monkeypatch):
         assert "(change it in the sidebar)" in texts
         assert {"Open Media folder", "Open ROMs folder"} <= texts
 
-        # Metadata and Curate keep their All systems checkbox; the label
-        # says "All systems" while it's checked.
+        # Metadata and Curate can work on all systems; the label then says so.
         def shown_system(page):
             heading = [
                 w for w in _page_widgets(app, page)
@@ -4984,7 +4800,7 @@ def test_sidebar_following_pages_have_no_system_dropdown(monkeypatch):
         app._current_system_var.set("Nintendo 64")
         app._push_current_system()
         assert "Nintendo 64" in shown_system("Metadata & Media")
-        app._meta_all_var.set(True)
+        app._meta_scope_var.set("all")
         assert "All systems" in shown_system("Metadata & Media")
         assert "Nintendo 64" in shown_system("Maintenance")
         app._curate_all_var.set(True)
@@ -5003,6 +4819,112 @@ def test_sidebar_change_blanks_metadata_game(monkeypatch):
         app._current_system_var.set("Nintendo 64")
         app._push_current_system()
         assert app._meta_game_var.get() == ""
+    finally:
+        app.root.destroy()
+
+
+def _metadata_page(monkeypatch, games, replies):
+    """The page with *games* on MAME, and ``ran``, the commands it starts.
+    *replies* answer what it reads, by the first words of the command."""
+    app, _tk = _build_gui_for_test(monkeypatch)
+    monkeypatch.setattr(app, "_load_games_for_system", lambda system: games if system == "MAME" else [])
+    app._run_background = _run_now
+    app._cli_json = lambda args, timeout=30: next(
+        reply for words, reply in replies.items() if " ".join(args).startswith(words))
+    ran = []
+    app._run_cli = lambda _program, args, on_complete=None: (
+        ran.append(args), on_complete and on_complete(0), True)[-1]
+    app._current_system_combo["values"] = ["MAME", "Nintendo 64"]
+    app._current_system_var.set("MAME")
+    app._push_current_system()
+    return app, ran
+
+
+_NOTHING_SAVED = {"config game-override list": {}, "match list": {}}
+
+
+def _all_widgets(window):
+    widgets = [window]
+    for widget in widgets:
+        widgets.extend(widget.winfo_children())
+    return widgets
+
+
+def _button(window, text):
+    return next(w for w in _all_widgets(window) if w.winfo_class() == "TButton" and w.cget("text") == text)
+
+
+def test_the_line_says_what_the_next_metadata_run_covers(monkeypatch):
+    """One game is of one system, so choosing more systems clears it."""
+    app, _ran = _metadata_page(monkeypatch, ["pacman", "galaga"], _NOTHING_SAVED)
+    try:
+        says = lambda: app._meta_line.cget("text")      # noqa: E731
+        assert says() == "MAME, all games. Nothing you have is replaced." and not app._meta_fix_fold.is_open
+        app._meta_game_var.set("pacman")
+        assert says().startswith("pacman on MAME.") and app._meta_fix_fold.is_open
+        app._meta_scope_var.set("all")
+        assert says().startswith("All systems, all games.") and app._meta_game_var.get() == ""
+        app._meta_game_var.set("galaga")
+        assert says().startswith("galaga on MAME.") and app._meta_scope_var.get() == "this"
+        app._meta_game_var.set("")
+        app._meta_overwrite_var.set(True)
+        app._meta_remove_orphans_var.set(True)
+        assert says() == "MAME, all games. Replaces media you have. Removes games with no ROM."
+        app._meta_media_var.set(False)
+        assert "Nothing you have is replaced." in says()
+        assert all("disabled" in button.state() for button in app._meta_type_buttons)
+    finally:
+        app.root.destroy()
+
+
+def test_an_unsure_match_is_picked_by_hand_and_a_saved_one_removed(monkeypatch):
+    found = {"errors": [], "games": [
+        {"choice": "screenscraper:5775", "name": "Puck Man", "year": "1980", "maker": "Namco", "alike": 0.71,
+         "source": "ScreenScraper", "link": ""}]}
+    app, ran = _metadata_page(monkeypatch, ["pacman", "galaga"], {
+        "match candidates --system MAME --game pacman": found,
+        "config game-override list": {"MAME": {"galaga": {"steam_app_id": "77"}}},
+        "match list": {"MAME": {"pacman": "skip"}}})
+    try:
+        app._meta_game_var.set("pacman")
+        app._find_online_matches()
+        assert app._match_table.tree.item("screenscraper:5775", "values")[:4] == ("Puck Man", "1980", "Namco", "71%")
+        app._use_match()
+        assert not ran and "Find matches" in app._status_var.get()
+        app._match_table.tree.selection_set("screenscraper:5775")
+        app._use_match()
+        assert ran.pop() == ["match", "set", "--system", "MAME", "--game", "pacman", "screenscraper:5775"]
+        app._meta_game_var.set("galaga")
+        assert not app._match_table.tree.get_children()      # they were another game's
+
+        saved = app._meta_saved_table.tree
+        assert {saved.set(iid, "game"): saved.set(iid, "saved") for iid in saved.get_children()} == {
+            "galaga": "Steam ID 77", "pacman": "Left out of downloads"}
+        for iid in saved.get_children():
+            saved.selection_set(iid)
+            app._remove_saved()
+        assert ran == [["config", "game-override", "clear", "MAME", "galaga"],
+                       ["match", "clear", "--system", "MAME", "--game", "pacman", "--yes"]]
+    finally:
+        app.root.destroy()
+
+
+def test_what_is_missing_lists_the_games_and_picks_one_to_fix(monkeypatch):
+    app, _ran = _metadata_page(monkeypatch, ["pacman", "galaga", "xevious"], {**_NOTHING_SAVED, "audit --system MAME": [{
+        "system": "MAME", "games": 3, "new_roms": ["frogger"], "without_rom": [], "missing": [
+            {"game": "pacman", "info": ["year"], "media": ["wheel", "video"]},
+            {"game": "xevious", "info": [], "media": ["video"]}]}]})
+    try:
+        app._show_missing()
+        window = [w for w in app.root.winfo_children() if w.winfo_class() == "Toplevel"][-1]
+        widgets = _all_widgets(window)
+        tree = next(w for w in widgets if w.winfo_class() == "Treeview")
+        rows = [tree.item(iid, "values") for iid in tree.get_children()]
+        assert rows == [("pacman", "year", "wheel")]        # video isn't checked on the page
+        assert any("aren't in the database: 1" in str(w.cget("text")) for w in widgets if w.winfo_class() == "TLabel")
+        tree.selection_set(tree.get_children()[0])
+        _button(window, "Fix this game").invoke()
+        assert not window.winfo_exists() and app._meta_game_var.get() == "pacman"
     finally:
         app.root.destroy()
 
@@ -5142,7 +5064,7 @@ def test_repeated_controls_appear_once(monkeypatch):
             if "Run health check" in page_buttons(name)
         ]
         assert health == ["Setup", "Diagnostics"]
-        assert page_buttons("Metadata & Media").count("Restore DB backup") == 1
+        assert page_buttons("Metadata & Media").count("Restore the game list…") == 1
         led = page_buttons("LEDBlinky")
         assert led.count("Normalize Colors.ini") == 1
         assert "Create backup now" not in page_buttons("Migration")
@@ -6019,7 +5941,7 @@ def test_pages_show_titles_and_safety_warnings_without_help_buttons(monkeypatch)
             w for w in widgets
             if w.winfo_class() in ("TLabel", "TLabelframe")
         ]
-        for warning in ("Permanently deletes", "Move also removes the source", "Overwrite replaces"):
+        for warning in ("Permanently deletes", "Move also removes the source", "Overwrite replaces", "Replace puts a file where"):
             matches = [w for w in labels if warning in str(w.cget("text"))]
             assert matches, warning
             assert all(w.winfo_manager() for w in matches)
@@ -6221,7 +6143,7 @@ def test_restoring_a_backup_names_its_system_when_all_systems_is_on(monkeypatch,
 
     save_config(Config(hyperspin_dir=str(config_home / "hs"), rocketlauncher_dir=str(config_home / "rl")))
     app = _override_gui()
-    app._meta_all_var.set(all_systems)
+    app._meta_scope_var.set("all" if all_systems else "this")
     app._meta_system_var.set("Sega Genesis")
     app._global_apply_var = _Value(True)
     app._cli_json = lambda _args: [{"path": "x.bak"}]
@@ -6230,7 +6152,7 @@ def test_restoring_a_backup_names_its_system_when_all_systems_is_on(monkeypatch,
     app.messagebox = SimpleNamespace(askyesno=Mock(return_value=False))
     getattr(app, restore)()
     question = app.messagebox.askyesno.call_args.args[1]
-    assert ("All systems is on, but this is only for Sega Genesis" in question) is all_systems
+    assert ("More systems are picked, but this is only for Sega Genesis" in question) is all_systems
 
 
 def test_saved_folders_show_on_the_setup_page(monkeypatch):
@@ -6406,7 +6328,7 @@ def test_startup_fills_section_game_lists(monkeypatch):
     try:
         _fake_systems(monkeypatch, ["MAME", "Nintendo 64"], wheel=["MAME", "Nintendo 64"])
         calls = []
-        for name in ("_refresh_fav_games", "_refresh_madd_games", "_refresh_ignore_games"):
+        for name in ("_refresh_fav_games", "_refresh_ignore_games"):
             monkeypatch.setattr(app, name, lambda n=name: calls.append(n))
         for var_attr, _r in gui._SYSTEM_FOLLOWERS:
             getattr(app, var_attr).set("")
@@ -6414,7 +6336,7 @@ def test_startup_fills_section_game_lists(monkeypatch):
         app._refresh_systems()
         assert app._fav_system_var.get() == "MAME"
         assert sorted(calls) == [
-            "_refresh_fav_games", "_refresh_ignore_games", "_refresh_madd_games",
+            "_refresh_fav_games", "_refresh_ignore_games",
         ]
     finally:
         app.root.destroy()
@@ -6543,11 +6465,9 @@ def test_run_cli_reports_whether_it_started(monkeypatch):
 
 
 def test_migration_updates_rom_paths_and_nothing_else(monkeypatch):
-    """Its button added and removed Main Menu wheels, and a box ticked on
-    Metadata & Media made it replace every emulator setting."""
+    """Its button added and removed Main Menu wheels."""
     app, _tk = _build_gui_for_test(monkeypatch)
     try:
-        app._generate_overwrite_global_var.set(True)
         app._global_apply_var.set(True)
         app._run_cli = Mock()
         widgets = [app._nb.nametowidget(app._nb.tabs()[app._tab_base_names.index("Migration")])]
@@ -7838,9 +7758,10 @@ def test_wide_page_content_has_a_horizontal_scrollbar(monkeypatch):
         app.root.geometry("960x540")
         app.root.update()
         app._select_page("Metadata & Media")
-        app.root.update()
         container = app._nb.nametowidget(app._nb.select())
         canvas = next(w for w in container.winfo_children() if w.winfo_class() == "Canvas")
+        app.ttk.Frame(canvas.winfo_children()[0], width=2000, height=1).pack()
+        app.root.update()
         assert canvas.xview()[1] < 1
         horizontal = [w for w in container.winfo_children()
                       if w.winfo_class() == "TScrollbar" and str(w.cget("orient")) == "horizontal"]
@@ -8034,27 +7955,6 @@ def test_audit_report_without_a_folder_goes_to_the_output_folder(monkeypatch, tm
     assert app._run_cli.call_args.args[1][-1] == str(tmp_path / "mine.csv")
 
 
-def test_optional_system_pickers_can_return_to_blank_scope(monkeypatch):
-    app, _tk = _build_gui_for_test(monkeypatch)
-    try:
-        app._system_scan = (("MAME", "NES"), frozenset())
-        app._apply_system_filter()
-        for combo, var in ((app._ignore_system_combo, app._ignore_system_var),
-                           (app._match_system_combo, app._match_system_var)):
-            assert "" in combo["values"]
-            # The keep-alive Tk root owns default-master StringVars in this
-            # test harness; mirror the value into it as other picker tests do.
-            var.set("")
-            combo.current(list(combo["values"]).index(""))
-            combo.event_generate("<<ComboboxSelected>>")
-            assert var.get() == ""
-        app._apply_system_filter()
-        assert app._ignore_system_var.get() == ""
-        assert app._match_system_var.get() == ""
-    finally:
-        app.root.destroy()
-
-
 def test_remove_game_completion_does_not_edit_a_different_system(monkeypatch):
     app, _tk = _build_gui_for_test(monkeypatch)
     try:
@@ -8181,8 +8081,11 @@ def test_global_ignore_accepts_a_typed_game_name(monkeypatch):
         app._ignore_game_var.set("Example game")
         run = Mock()
         monkeypatch.setattr(app, "_run_cli", run)
-        app._run_ignore("add")
-        run.assert_called_once_with("spindoctor", ["ignore", "add", "Example game"])
+        app._add_ignored()
+        run.assert_not_called()         # on which wheel?
+        app._ignore_every_var.set(True)
+        app._add_ignored()
+        assert run.call_args.args == ("spindoctor", ["ignore", "add", "Example game"])
     finally:
         app.root.destroy()
 
@@ -8623,17 +8526,16 @@ def test_curate_preview_worker_handles_completion_and_closed_window(monkeypatch,
 
         monkeypatch.setattr(curate, "curate_system", scan)
         completions = _capture_background_on_real_thread(monkeypatch, app)
-        app._show_curate_preview()
+        app._show_extra_copies()
         assert len(completions) == 1
-        win = next(w for w in app.root.winfo_children() if hasattr(w, "_status_var"))
+        win = [w for w in app.root.winfo_children() if w.winfo_class() == "Toplevel"][-1]
         if close_early:
             win.destroy()
         completions.pop()()
         if not close_early:
-            label = next(w for w in win.winfo_children() if w.winfo_class() == "TLabel")
-            assert str(label.cget("textvariable")) == str(win._status_var)
-            text = win._status_var.get()
-            assert ("Error scanning NES: scan failed" if failure else "No multi-variant titles") in text
+            said = " ".join(str(w.cget("text")) for w in _all_widgets(win) if w.winfo_class() == "TLabel")
+            assert ("NES (scan failed)" if failure else "No game has extra copies") in said
+            assert "disabled" in _button(win, "Archive 0 checked files").state()
     finally:
         app.root.destroy()
 
@@ -8666,14 +8568,15 @@ def test_worker_callbacks_run_on_the_tk_thread_in_order():
 
 
 @pytest.mark.parametrize("apply_on", [False, True])
-def test_clear_match_cache_follows_apply_changes(monkeypatch, apply_on):
+def test_removing_every_saved_match_follows_apply_changes(monkeypatch, apply_on):
     app = _process_gui(monkeypatch)
-    app._match_system_var, app._global_apply_var = _Value("NES"), _Value(apply_on)
+    app._meta_system_var, app._global_apply_var = _Value("NES"), _Value(apply_on)
     app._run_cli, app._flash_status = Mock(), Mock()
     app.messagebox.askyesno = Mock(return_value=True)
-    app._match_clear()
+    app._clear_saved_matches()
     assert app.messagebox.askyesno.called is apply_on
-    app._run_cli.assert_called_once_with(
+    app._run_cli.assert_called_once()
+    assert app._run_cli.call_args.args == (
         "spindoctor", ["match", *(["clear", "--yes"] if apply_on else ["list"]), "--system", "NES"])
 
 
@@ -9374,8 +9277,7 @@ def test_a_mistyped_command_is_a_failure_not_a_finding_or_a_dry_run(monkeypatch,
     (["mainmenu", "edit"], "\nAborted.\n", 0, "Systems page"),
     (["ignore", "clear"], "Clear all ignore entries? [y/N]: Aborted!\n", 1, "add --yes"),
     (["curate", "--all", "--action", "delete", "--apply"], "Continue? [y/N]: Aborted!\n", 1, "add --yes"),
-    (["find-orphan-media", "--all", "--apply"], "Delete? [y/N]: Aborted!\n", 1,
-     "in a terminal instead: spindoctor find-orphan-media --all --apply"),
+    (["find-orphan-media", "--all", "--apply"], "Delete? [y/N]: Aborted!\n", 1, "add --yes"),
     (["rename"], "Aborted: the ROM is in use\n", 1, ""),
 ])
 def test_a_command_that_wanted_an_answer_says_what_to_do(monkeypatch, args, output, rc, says):
@@ -9668,79 +9570,133 @@ def _maintenance_gui(monkeypatch, config_home, apply_on, answer=True):
 
 
 @pytest.mark.parametrize("apply_on, answer, sent", [(False, True, False), (True, False, None), (True, True, True)])
-@pytest.mark.parametrize("action", ["archive", "delete"])
-def test_curate_preview_follows_apply_and_sends_only_ticked_files(
-        monkeypatch, config_home, tmp_path, action, apply_on, answer, sent):
+def test_archiving_follows_apply_and_sends_only_checked_files(
+        monkeypatch, config_home, tmp_path, apply_on, answer, sent):
     """The window deleted ROMs with Apply changes off."""
     app = _maintenance_gui(monkeypatch, config_home, apply_on, answer)
-    going, staying = tmp_path / "Rally (Europe).nes", tmp_path / "Rally (Japan).nes"
-    rows = {"a": (0, going), "b": (0, staying)}
-    tree = SimpleNamespace(item=lambda iid, _what: "☑  x" if iid == "a" else "☐  x")
+    app._refresh_curate_undo = Mock()
+    going = tmp_path / "Rally (Europe).nes"
     win = Mock()
     listed = []
     app._run_cli.side_effect = lambda _binary, args, on_complete: listed.append(
         Path(args[-1]).read_text(encoding="utf-8-sig")) or on_complete(0) or True
 
-    app._apply_curate_preview(win, ["--system", "NES", "--prefer-revision", "latest"], rows, tree, action)
+    app._archive_copies(win, ["curate", "--system", "NES", "--prefer-revision", "latest"], [going])
     assert app.messagebox.askyesno.called is apply_on
     if sent is None:
         app._run_cli.assert_not_called()
         return
+    assert not apply_on or "moves 1 file into" in app.messagebox.askyesno.call_args.args[1]
     args = app._run_cli.call_args.args[1]
-    assert args[:-1] == ["curate", "--system", "NES", "--prefer-revision", "latest", "--action", action,
+    assert args[:-1] == ["curate", "--system", "NES", "--prefer-revision", "latest",
                          *(["--yes", "--apply"] if sent else []), "--files-from"]
     assert listed == [str(going)] and not Path(args[-1]).exists()
     assert win.destroy.called is sent
 
 
-def test_curate_preview_remembers_what_was_unticked(monkeypatch, config_home, tmp_path):
+def _copies(tmp_path, system, *names):
+    from spindoctor.config import Config, save_config
+
+    for name in names:
+        rom = tmp_path / "roms" / system / name
+        rom.parent.mkdir(parents=True, exist_ok=True)
+        rom.write_text(f'FILE "{rom.stem}.bin" BINARY\n' if rom.suffix == ".cue" else "x", encoding="utf-8")
+    save_config(Config(roms_dir=str(tmp_path / "roms")))
+    return tmp_path / "roms" / system
+
+
+def _open_copies(app):
+    """The window with the extra copies: itself, its list, and the rows that can go."""
+    app._run_background = _run_now
+    app._show_extra_copies()
+    win = [w for w in app.root.winfo_children() if w.winfo_class() == "Toplevel"][-1]
+    tree = next(w for w in _all_widgets(win) if w.winfo_class() == "Treeview")
+    return win, tree, [row for row in tree.get_children() if tree.set(row, "_check")]
+
+
+def test_an_extra_copy_that_was_unchecked_stays_the_next_time_too(monkeypatch, config_home, tmp_path):
     """The page's own button archived a game that was unticked in the preview."""
-    from spindoctor.config import Config, load_config, save_config
+    from spindoctor.config import load_config
 
     app, _tk = _build_gui_for_test(monkeypatch)
     try:
-        roms = tmp_path / "roms" / "Sony PlayStation"
-        roms.mkdir(parents=True)
-        for region in ("USA", "Europe"):
-            (roms / f"Rally ({region}).cue").write_text(f'FILE "Rally ({region}).bin" BINARY\n', encoding="utf-8")
-            (roms / f"Rally ({region}).bin").write_text("x", encoding="utf-8")
-        save_config(Config(roms_dir=str(tmp_path / "roms")))
-        app._curate_all_var.set(False)
+        roms = _copies(tmp_path, "Sony PlayStation", *(
+            f"Rally ({region}).{ext}" for region in ("USA", "Europe") for ext in ("cue", "bin")))
         app._curate_system_var.set("Sony PlayStation")
 
-        def open_preview():
-            monkeypatch.setattr(app, "_run_background", lambda worker, done, failed=None: done(worker()))
-            app._show_curate_preview()
-            win = app.root.winfo_children()[-1]
-            tree = next(w for f in win.winfo_children() for w in f.winfo_children() if w.winfo_class() == "Treeview")
-            title, = tree.get_children()
-            return win, tree, tree.get_children(title)[1:]
-
-        win, tree, rows = open_preview()
-        assert [tree.item(r, "values")[0] for r in rows] == ["RETIRE", "RETIRE"]
-        tree.selection_set(rows[0])
-        next(b for f in win.winfo_children() for b in f.winfo_children()
-             if b.winfo_class() == "TButton" and str(b.cget("text")) == "Toggle selected").invoke()
+        win, tree, rows = _open_copies(app)
+        assert [tree.set(row, "what") for row in rows] == ["Goes", "Goes"] and len(tree.get_children()) == 4
+        tree.selection_set(tree.get_children()[1], rows[0])     # with the copy that stays, which has no box
+        tree._spindoctor_table._space(None)
         # the whole disc game stays, not one of its files
-        assert [tree.item(r, "values")[0] for r in rows] == ["SKIP", "SKIP"]
+        assert [tree.set(row, "what") for row in rows] == ["Stays, your choice"] * 2
+        assert tree._spindoctor_table.checked() == []
         kept = {"Sony PlayStation": ["Rally (Europe).bin", "Rally (Europe).cue"]}
         assert load_config().curate_keep_files == kept
         win.destroy()
-        win, tree, rows = open_preview()
-        assert [tree.item(r, "values")[0] for r in rows] == ["SKIP", "SKIP"]
-        assert tree.item(tree.get_children()[0], "text").endswith("(3 variants)")
-        # a second preview that is open saves only what is changed in it
+        win, tree, rows = _open_copies(app)
+        assert [tree.set(row, "what") for row in rows] == ["Stays, your choice"] * 2
+        # a second list that is open saves only what is changed in it
         app._remember_curate_choices("Sony PlayStation", {roms / "Golf (Japan).cue": False})
         assert load_config().curate_keep_files["Sony PlayStation"] == [*kept["Sony PlayStation"], "Golf (Japan).cue"]
         app._remember_curate_choices("Sony PlayStation", {roms / "Golf (Japan).cue": True})
         assert load_config().curate_keep_files == kept
-        # ticked again, it may go
+        # checked again, it may go
         tree.selection_set(rows[0])
-        next(b for f in win.winfo_children() for b in f.winfo_children()
-             if b.winfo_class() == "TButton" and str(b.cget("text")) == "Toggle selected").invoke()
-        assert [tree.item(r, "values")[0] for r in rows] == ["RETIRE", "RETIRE"]
+        tree._spindoctor_table._space(None)
+        assert [tree.set(row, "what") for row in rows] == ["Goes", "Goes"]
         assert load_config().curate_keep_files == {}
-        win.destroy()
+    finally:
+        app.root.destroy()
+
+
+def test_the_extra_copies_of_all_systems_are_listed_and_archived_as_shown(monkeypatch, config_home, tmp_path):
+    """All systems went without a list."""
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        nes = _copies(tmp_path, "NES", "Golf (USA).nes", "Golf (Japan).nes")
+        snes = _copies(tmp_path, "SNES", "Kart (USA).sfc", "Kart (Europe).sfc")
+        app._curate_all_var.set(True)
+        app.messagebox = SimpleNamespace(askyesno=Mock(return_value=True))
+        sent = []
+        app._run_cli = lambda _program, args, on_complete=None: sent.append(
+            (args[:-1], Path(args[-1]).read_text(encoding="utf-8-sig").splitlines())) or True
+        win, tree, rows = _open_copies(app)
+        assert [tree.set(row, "file").strip() for row in tree.get_children()] == [
+            "golf  (NES)", "Golf (USA).nes", "Golf (Japan).nes", "kart  (SNES)", "Kart (USA).sfc", "Kart (Europe).sfc"]
+        tree.selection_set(rows[0])
+        tree._spindoctor_table._space(None)
+        app._global_apply_var.set(True)
+        _button(win, "Archive 1 checked file").invoke()
+        assert sent == [(["curate", "--all", "--prefer-revision", "latest", "--yes", "--apply", "--files-from"],
+                         [str(snes / "Kart (Europe).sfc")])] and nes.is_dir()
+    finally:
+        app.root.destroy()
+
+
+def test_the_region_order_is_kept_as_it_was_set(monkeypatch, config_home):
+    from spindoctor.config import load_config
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        assert app._curate_line.cget("text") == "Keep first: USA, World, Europe, Japan."
+        assert "--regions" not in app._curate_options()
+
+        def change(*buttons, region=""):
+            app._show_curate_order()
+            win = [w for w in app.root.winfo_children() if w.winfo_class() == "Toplevel"][-1]
+            tree = next(w for w in _all_widgets(win) if w.winfo_class() == "Treeview")
+            if region:
+                tree.selection_set(region)
+            for text in (*buttons, "Use these"):
+                _button(win, text).invoke()
+
+        change("Up", "Up", "Up", region="Japan")
+        assert app._curate_line.cget("text") == "Keep first: Japan, USA, World, Europe."
+        assert app._curate_options()[-2:] == ["--regions", "Japan"]
+        assert load_config().gui_curate_regions == ["Japan"]
+        change("Usual order")
+        assert load_config().gui_curate_regions == [] and "--regions" not in app._curate_options()
     finally:
         app.root.destroy()
 
@@ -9753,6 +9709,7 @@ def test_undo_curate_names_what_comes_back(monkeypatch, config_home, answer):
 
     monkeypatch.setattr(curate, "CURATION_DIR", config_home / "curation")
     app = _maintenance_gui(monkeypatch, config_home, False, answer)
+    app.root = None
     app._run_curate_undo()
     app._run_cli.assert_not_called()
     (config_home / "curation").mkdir()
@@ -9760,24 +9717,168 @@ def test_undo_curate_names_what_comes_back(monkeypatch, config_home, answer):
         {"timestamp": "20260612_101500", "system": "SNES", "action": "archive", "moves": [{}, {}]}), encoding="utf-8")
     app._run_curate_undo()
     assert "SNES, 2 file(s) archived 2026-06-12 10:15" in app.messagebox.askyesno.call_args.args[1]
-    assert app._run_cli.call_args_list == ([((("spindoctor", ["curate", "--undo"])),)] if answer else [])
+    assert [call.args for call in app._run_cli.call_args_list] == (
+        [("spindoctor", ["curate", "--undo"])] if answer else [])
 
 
-@pytest.mark.parametrize("ticked, older, answer, sent", [
-    (["metadata-cache"], "30", None, ["--older-than", "30", "--apply", "--yes"]),
-    (["metadata-cache", "db-backups"], "30", True, ["--include-unsafe", "--older-than", "30", "--apply", "--yes"]),
-    (["metadata-cache", "db-backups"], "30", False, None),
-    (["match-cache"], "0", True, ["--include-unsafe", "--apply", "--yes"]),
-    (["metadata-cache"], "", None, None),
+def test_undo_says_which_run_it_takes_back_and_can_take_one_system(monkeypatch, config_home):
+    import json
+
+    from spindoctor import curate
+
+    monkeypatch.setattr(curate, "CURATION_DIR", config_home / "curation")
+    (config_home / "curation").mkdir(parents=True)
+    for stamp, system, run, files in (("20250101_144000", "NES", "one", 12), ("20250203_091500", "NES", "two", 1),
+                                      ("20250203_091501", "SNES", "two", 2)):
+        (config_home / "curation" / f"curate-{stamp}.json").write_text(json.dumps(
+            {"timestamp": stamp, "system": system, "action": "archive", "run": run, "moves": [{}] * files}),
+            encoding="utf-8")
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._run_background = _run_now
+        app.messagebox = SimpleNamespace(askyesno=Mock(return_value=True))
+        app._run_cli = Mock()
+        app._refresh_curate_undo()
+        assert app._curate_undo_btn.cget("text") == "Undo: 2 systems, 3 Feb 2025 09:15, 3 files"
+        app._show_curate_runs()
+        win = [w for w in app.root.winfo_children() if w.winfo_class() == "Toplevel"][-1]
+        tree = next(w for w in _all_widgets(win) if w.winfo_class() == "Treeview")
+        rows = tree.get_children()
+        assert [tree.item(row, "values") for row in rows] == [
+            ("SNES", "3 Feb 2025 09:15", "2"), ("NES", "3 Feb 2025 09:15", "1"), ("NES", "1 Jan 2025 14:40", "12")]
+        tree.selection_set(rows[2])
+        _button(win, "Undo this one").invoke()
+        assert "NES, 12 file(s)" in app.messagebox.askyesno.call_args.args[1]
+        assert app._run_cli.call_args.args[1] == [
+            "curate", "--undo", "--manifest", str(config_home / "curation" / "curate-20250101_144000.json")]
+    finally:
+        app.root.destroy()
+
+
+def test_ignored_games_are_listed_and_several_can_be_removed(monkeypatch, config_home):
+    from spindoctor.config import Config
+
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        monkeypatch.setattr(gui, "load_config", lambda: Config(ignore_lists={
+            "_global": ["Pixel Rally"], "NES": ["Orbit Runner (USA)", "-1 Up"], "SNES": []}))
+        app._run_background = _run_now
+        ran = []
+        app._run_cli = lambda _program, args, on_complete=None: ran.append(args) or on_complete(0) or True
+        app._chain_start, app._chain_end, app._chain_advance = lambda _n: True, lambda: None, lambda _n: None
+        app._refresh_ignored()
+        tree = app._ignored_table.tree
+        assert [tree.item(row, "values") for row in tree.get_children()] == [
+            ("-1 Up", "NES"), ("Orbit Runner (USA)", "NES"), ("Pixel Rally", "Every wheel")]
+        tree.selection_set(tree.get_children())
+        app._remove_ignored()
+        assert ran == [["ignore", "remove", "--system", "NES", "--", "-1 Up", "Orbit Runner (USA)"],
+                       ["ignore", "remove", "Pixel Rally"]]
+        app._ignore_system_var.set("NES")
+        app._ignore_game_var.set("Golf")
+        app._add_ignored()
+        assert ran[-1] == ["ignore", "add", "Golf", "--system", "NES"] and app._ignore_game_var.get() == ""
+    finally:
+        app.root.destroy()
+
+
+_COUNTED = [{"key": "metadata-cache", "files": 1200, "bytes": 2048}, {"key": "db-backups", "files": 0, "bytes": 0},
+            {"key": "backup-folder", "files": 3, "bytes": 1024}, {"key": "match-cache", "files": 0, "bytes": 0}]
+
+
+@pytest.mark.parametrize("lines, older, keep, answer, kinds, sent, says", [
+    ([0], "30", "", True, "metadata-cache,listxml-cache", ["--older-than", "30"],
+     ["1,200 files (2.0 KB)", "Downloaded game info: 1,200", "older than 30 days"]),
+    ([0, 2], "0", "5", True, "ledblinky-backups,backup-folder", ["--keep-recent", "5", "--include-unsafe"],
+     ["1,203 files", "Copies in your backup folder: 3", "can't be undone", "any age", "newest 5"]),
+    ([2], "30", "", False, "", None, ["3 files"]),
+    ([1], "30", "", None, "", None, []),        # there are none
+    ([0], "", "", None, "", None, []), ([], "30", "", None, "", None, []),
 ])
-def test_cleanup_asks_before_it_deletes_what_cannot_be_rebuilt(
-        monkeypatch, config_home, ticked, older, answer, sent):
-    app = _maintenance_gui(monkeypatch, config_home, True, answer)
-    app._cleanup_cat_vars = {key: _Value(key in ticked) for key, _label, _safe in gui._CLEANUP_CATEGORIES}
-    app._cleanup_older_var = _Value(older)
-    app._run_cleanup()
-    assert app.messagebox.askyesno.called is (answer is not None)
-    if sent is None:
-        app._run_cli.assert_not_called()
-    else:
-        app._run_cli.assert_called_once_with("spindoctor", ["cleanup", "run", "--include", ",".join(ticked), *sent])
+def test_cleanup_says_how_much_it_deletes_before_it_does(
+        monkeypatch, lines, older, keep, answer, kinds, sent, says):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        groups = list(gui._CLEANUP_GROUPS)
+        app._run_background = _run_now
+        app._cli_json = Mock(return_value=_COUNTED)
+        app.messagebox = SimpleNamespace(askyesno=Mock(return_value=answer))
+        app._run_cli = Mock()
+        app._global_apply_var.set(True)
+        app._cleanup_older_var.set(older)
+        app._cleanup_keep_var.set(keep)
+        app._show_cleanup_rows([groups[line] for line in lines])
+        app._run_cleanup()
+        assert app.messagebox.askyesno.called is (answer is not None)
+        for text in says:
+            assert text in app.messagebox.askyesno.call_args.args[1]
+        if sent is None:
+            app._run_cli.assert_not_called()
+            return
+        args = app._run_cli.call_args.args[1]
+        assert args[:3] == ["cleanup", "run", "--include"] and kinds in args[3]
+        assert args[4:] == [*sent, "--apply", "--yes"]
+        assert app._cli_json.call_args.args[0] == [
+            "cleanup", "audit", *[arg for arg in sent if arg != "--include-unsafe"], "--json"]
+    finally:
+        app.root.destroy()
+
+
+def test_single_kinds_of_files_can_be_picked_for_cleanup(monkeypatch):
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._run_cli = Mock()
+        app._show_cleanup_choice()
+        win = [w for w in app.root.winfo_children() if w.winfo_class() == "Toplevel"][-1]
+        table = next(w for w in _all_widgets(win) if w.winfo_class() == "Treeview")._spindoctor_table
+        assert set(table.checked()) == set(gui._CLEANUP_GROUPS["Downloaded info and temporary files"])
+        for kind in table.checked():
+            table.set_checked(kind, False)
+        table.set_checked("db-backups", True)
+        _button(win, "Use these").invoke()
+        page = app._cleanup_table
+        assert page.checked() == ["Backups and undo records"]
+        assert page.tree.set("Backups and undo records", "what") == "Backups and undo records (1 of 6 kinds)"
+        app._run_cleanup()
+        assert app._run_cli.call_args.args[1] == [
+            "cleanup", "run", "--include", "db-backups", "--older-than", "30", "--include-unsafe"]
+    finally:
+        app.root.destroy()
+
+
+@pytest.mark.parametrize("apply_on", [False, True])
+def test_leftover_media_is_listed_and_only_what_is_checked_goes(monkeypatch, apply_on):
+    """It needed a terminal, and deleted everything it found."""
+    app, _tk = _build_gui_for_test(monkeypatch)
+    try:
+        app._run_background = _run_now
+        app._cli_json = Mock(return_value=[
+            {"system": "NES", "skipped": "", "videos_skipped": "",
+             "files": [{"type": "wheel", "path": "/m/NES/Old.png"}, {"type": "video", "path": "/m/NES/Old.mp4"}]},
+            {"system": "SNES", "skipped": "its ROM folder is missing", "videos_skipped": "", "files": []}])
+        app.messagebox = SimpleNamespace(askyesno=Mock(return_value=True))
+        sent = []
+        app._run_cli = lambda _program, args, on_complete=None: sent.append(
+            (args[:-1], Path(args[-1]).read_text(encoding="utf-8-sig"))) or True
+        app._global_apply_var.set(apply_on)
+        app._curate_system_var.set("NES")
+        app._show_leftovers()
+        assert app._cli_json.call_args.args[0] == ["find-orphan-media", "--system", "NES", "--json"]
+        win = [w for w in app.root.winfo_children() if w.winfo_class() == "Toplevel"][-1]
+        next(w for w in _all_widgets(win) if w.winfo_class() == "TRadiobutton" and w.cget("text") == "All systems").invoke()
+        said = " ".join(str(w.cget("text")) for w in _all_widgets(win) if w.winfo_class() == "TLabel")
+        assert "Not checked: SNES (its ROM folder is missing)" in said
+        tree = next(w for w in _all_widgets(win) if w.winfo_class() == "Treeview")
+        tree.selection_set("/m/NES/Old.mp4")
+        tree._spindoctor_table._space(None)
+        _button(win, "Delete 1 checked file").invoke()
+        assert sent == [(["find-orphan-media", "--all", *(["--yes", "--apply"] if apply_on else []), "--files-from"],
+                         "/m/NES/Old.png")]
+        assert app.messagebox.askyesno.called is apply_on
+        if apply_on:
+            question = app.messagebox.askyesno.call_args.args[1]
+            assert "deletes 1 file for good" in question and "NES: 1" in question
+    finally:
+        app.root.destroy()
+
+
